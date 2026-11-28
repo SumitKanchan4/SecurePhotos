@@ -117,8 +117,12 @@ FunctionEnd
 
   ; Remove any legacy shortcut left behind in Public Desktop by older MSI installations
   Delete "$COMMONDESKTOP\SecurePhotos.lnk"
-  ; Clean up any existing user desktop shortcut before writing the new one to prevent duplication
-  Delete "$DESKTOP\SecurePhotos.lnk"
+  ; Clean up any existing user desktop shortcut before writing the new one to prevent duplication.
+  ; T36: only when this install writes a new one; an update of a drive copy on another PC (or of a
+  ; second copy) leaves this PC's shortcut, which may open another copy, alone.
+  ${If} $SpRegisterHere = 1
+    Delete "$DESKTOP\SecurePhotos.lnk"
+  ${EndIf}
   ; No Visual C++ check: the app and its engine carry that runtime themselves (T2), so they
   ; also start on a computer the drive is plugged into that never had it installed.
 !macroend

@@ -547,6 +547,14 @@ async def process_next_job() -> bool:
         if job is None:
             return False
         job_id, processor = job["id"], PROCESSORS[job["kind"]]
+        # T38: automatic jobs queued by an older version, before the faded check (T37), would
+        # change ordinary phone photos. Each one is checked again just before it runs.
+        if job["origin"] == "auto":
+            from engine.services import old_photo_rules
+
+            if not await old_photo_rules.still_an_old_print(job["photo_id"]):
+                await _set(conn, job_id, status="cancelled", error_message="not_an_old_print")
+                return True
         private = bool(job["is_encrypted"])
         if not private:
             key = None

@@ -4,6 +4,14 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+### Fixes
+- **Updates on another computer.** When your drive is plugged into another computer and you update from inside the app, the copy on the drive is now updated. Before, the update was installed on that computer instead, and the drive kept the old version. Nothing is added to that computer.
+- **Updating from 1.0.0 or earlier on another computer.** This first update still installs the old way. Update from the computer you installed SecurePhotos on, or run the new installer and choose the folder on your drive.
+- **Uninstalling** forgets the folder it removed, so a later install or update isn't sent back to it.
+- **Ordinary photos are no longer "fixed" as old prints.** Photos sent over WhatsApp carry no camera details, so SecurePhotos mistook them for scanned prints and brightened their colours and smoothed faces. Now only black-and-white photos and photos whose colours have really faded are fixed automatically. Fixes still waiting for such photos are cancelled.
+- **Originals come back.** If "Keep original" was off, those mistaken fixes had moved the originals to Trash. They are back in your library, waiting on What to keep.
+- **What to keep** has a new button: Keep originals for all.
+
 ## [1.0.0] - 2026-11-26
 
 SecurePhotos 1.0 is ready for everyday use. It keeps your photos, videos and documents in a private library on your own drive, improves them on your own computer, and never sends them anywhere. From here on, fixes come as 1.0.x and new features as 1.x.

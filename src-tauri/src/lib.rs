@@ -745,6 +745,8 @@ pub fn run() {
         .plugin({
             // An update installs into the folder the app runs from, so on any computer it
             // replaces the copy on the drive instead of adding one to that computer (T2).
+            // The plugin keeps this argument only when tauri.conf.json has
+            // `plugins.updater.windows`; without it the argument is dropped silently (T36).
             let updater = tauri_plugin_updater::Builder::new();
             match app_dir() {
                 Some(dir) => updater.installer_arg(library::update_install_dir_arg(&dir)),

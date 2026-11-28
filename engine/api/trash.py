@@ -213,6 +213,15 @@ async def run_trash_purge_loop() -> None:
     """Purges expired trash at engine start and every 6 hours."""
     import asyncio
 
+    # T39: first bring back originals an automatic fix replaced by mistake (once per library),
+    # so the purge can't delete them before they are looked at.
+    try:
+        from engine.services.old_photo_rules import bring_back_mistaken_originals
+
+        await bring_back_mistaken_originals()
+    except Exception as e:
+        logger.error("Couldn't check for originals replaced by mistake: %s", e, exc_info=True)
+
     while True:
         try:
             await purge_expired_trash()
