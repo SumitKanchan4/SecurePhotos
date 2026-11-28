@@ -418,7 +418,8 @@ async def _next_job(conn: aiosqlite.Connection, vault_open: bool, auto_allowed: 
     """Oldest queued job, preferring one that uses the model already in memory.
 
     Vault photos are skipped while the vault is locked (they wait for the next unlock).
-    Automatic jobs are skipped while ``auto_allowed`` is False (on battery).
+    Automatic jobs are skipped while ``auto_allowed`` is False (on battery), and until their
+    photo has been cleaned and sized (T40: clean first, then fix).
     Kinds with no processor yet are skipped (their feature isn't installed).
     """
     kinds = [k for k in KINDS if k in PROCESSORS]
@@ -434,6 +435,7 @@ async def _next_job(conn: aiosqlite.Connection, vault_open: bool, auto_allowed: 
         SELECT j.*, p.filepath, p.is_encrypted FROM restore_jobs j JOIN photos p ON p.id = j.photo_id
         WHERE j.status = 'queued' AND j.kind IN ({marks}) AND (? OR p.is_encrypted = 0)
           AND (? OR j.origin = 'manual')
+          AND (j.origin = 'manual' OR p.is_optimized = 1 OR p.is_encrypted = 1)
         ORDER BY (j.origin = 'manual') DESC, (j.kind IN ({prefer})) DESC, j.created_at, j.id
         LIMIT 1;
         """,

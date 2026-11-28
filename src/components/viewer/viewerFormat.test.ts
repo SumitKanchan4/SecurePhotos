@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cameraName,
   coordinatesLine,
+  currentSizeChoice,
   dimensionsLine,
   exposureLine,
   filmstripRange,
@@ -10,9 +11,35 @@ import {
   parseTakenAt,
   printLine,
   qualityChip,
+  sizeHint,
+  sizeLosesDetail,
   storageLine,
   viewerTitle,
 } from "./viewerFormat";
+
+describe("one photo's size (T40)", () => {
+  const whatsapp = { width: 720, height: 540, original_width: 720, original_height: 540 };
+
+  it("names the size a photo is at", () => {
+    expect(currentSizeChoice(whatsapp)).toBe("auto");
+    expect(currentSizeChoice({ ...whatsapp, width: 3840, height: 2880 })).toBe("4k");  // Enlarged by an older version.
+    expect(currentSizeChoice({ ...whatsapp, width: 3840, height: 2880, size_choice: "auto" })).toBe("auto");  // Chosen wins.
+    expect(currentSizeChoice({ width: 1000, height: 800 })).toBeNull();
+  });
+
+  it("says plainly what each size does", () => {
+    expect(sizeHint("auto", whatsapp)).toBe("Its own size, cleaned of compression blur. Clearest for the space it takes.");
+    expect(sizeHint("4k", whatsapp)).toBe("Enlarged to 4K: a bigger file, but no extra detail.");
+    expect(sizeHint("2k", { width: 4160, height: 3120, original_width: 4160, original_height: 3120 })).toBe("Reduced to 2K.");
+  });
+
+  it("knows when a size would throw detail away", () => {
+    const camera = { width: 4160, height: 3120, original_width: 4160, original_height: 3120 };
+    expect(sizeLosesDetail("2k", camera)).toBe(true);
+    expect(sizeLosesDetail("8k", camera)).toBe(false);
+    expect(sizeLosesDetail("2k", whatsapp)).toBe(false);
+  });
+});
 
 describe("dates", () => {
   it("reads engine and ISO dates as the local time they were taken", () => {

@@ -395,13 +395,16 @@ async def run_background_optimization():
 
 
 # Ready for 8K: everything earlier in the after-import process is done for this photo.
+# T40: automatic old-photo fixes now wait for this step (clean first, then fix: "Fix faded
+# colours" would make compression blocks stronger), so only a job the user asked for holds it.
 ENHANCE_READY = """
     (mime_type IS NULL OR mime_type NOT LIKE 'video/%')
     AND is_optimized = 0 AND trashed_at IS NULL AND is_encrypted = 0
     AND ocr_text IS NOT NULL
     AND (faces_scanned = 1 OR COALESCE(is_document, 0) = 1)
     AND (restore_checked = 1 OR derived_from_id IS NOT NULL)
-    AND NOT EXISTS (SELECT 1 FROM restore_jobs j WHERE j.photo_id = photos.id AND j.status IN ('queued', 'working', 'review'))
+    AND NOT EXISTS (SELECT 1 FROM restore_jobs j WHERE j.photo_id = photos.id AND j.origin = 'manual'
+                    AND j.status IN ('queued', 'working', 'review'))
 """
 
 
@@ -474,12 +477,18 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
             quality = enhancement_service.slider_to_avif_quality(
                 app_settings.get("quality_crf", enhancement_service.DEFAULT_QUALITY_SLIDER)
             )
+            long_edge = enhancement_service.photo_size_to_long_edge(app_settings.get("photo_resolution"))
+            # T40: under Auto an AVIF (an improved copy) has nothing to clean or resize; encoding
+            # it again would only lose a little quality.
+            if long_edge == enhancement_service.AUTO and source.suffix.lower() == ".avif":
+                await _mark_optimized_without_change(photo_id)
+                return
             optimization_state["item_progress"] = 30
             result = await asyncio.to_thread(
                 enhancement_service.enhance_to_avif,
                 source,
                 quality,
-                enhancement_service.photo_size_to_long_edge(app_settings.get("photo_resolution")),
+                long_edge,
                 bool(app_settings.get("photo_enlarge_ai", False)),  # T31b
             )
             optimization_state["item_progress"] = 80
@@ -829,6 +838,12 @@ class PhotoContextResponse(BaseModel):
     albums: List[ContextAlbum]
     imported_at: Optional[str] = None
     copied_into_library: bool = False
+    # T40: the details panel's size choice (Own size / 2K / 4K / 8K).
+    width: Optional[int] = None
+    height: Optional[int] = None
+    original_width: Optional[int] = None
+    original_height: Optional[int] = None
+    size_choice: Optional[str] = None
 
 
 @router.get("/{photo_id}/context", response_model=PhotoContextResponse, status_code=status.HTTP_200_OK)
@@ -840,7 +855,8 @@ async def get_photo_context(photo_id: int) -> PhotoContextResponse:
     conn = await get_db_connection()
     try:
         async with conn.execute(
-            "SELECT created_at, is_managed FROM photos WHERE id = ? AND is_encrypted = 0 AND trashed_at IS NULL;",
+            """SELECT created_at, is_managed, width, height, original_width, original_height, size_choice
+               FROM photos WHERE id = ? AND is_encrypted = 0 AND trashed_at IS NULL;""",
             (photo_id,),
         ) as cursor:
             photo = await cursor.fetchone()
@@ -876,6 +892,11 @@ async def get_photo_context(photo_id: int) -> PhotoContextResponse:
         albums=albums,
         imported_at=photo["created_at"],
         copied_into_library=bool(photo["is_managed"]),
+        width=photo["width"],
+        height=photo["height"],
+        original_width=photo["original_width"],
+        original_height=photo["original_height"],
+        size_choice=photo["size_choice"],
     )
 
 

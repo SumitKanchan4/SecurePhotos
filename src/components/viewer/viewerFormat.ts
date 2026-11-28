@@ -112,6 +112,50 @@ export function printLine(photo: Pick<PhotoItem, "width" | "height">): string | 
   return `Print copy at 8K: sharp up to ${cm(photo.width)} × ${cm(photo.height)} cm`;
 }
 
+/** T40: a photo's size choices, in the details panel. */
+export type SizeChoice = "auto" | "2k" | "4k" | "8k";
+export const SIZE_OPTIONS: { key: SizeChoice; label: string; longEdge: number | null }[] = [
+  { key: "auto", label: "Own size", longEdge: null },
+  { key: "2k", label: "2K", longEdge: 2560 },
+  { key: "4k", label: "4K", longEdge: 3840 },
+  { key: "8k", label: "8K", longEdge: 7680 },
+];
+
+interface SizeFacts {
+  width?: number | null;
+  height?: number | null;
+  original_width?: number | null;
+  original_height?: number | null;
+  size_choice?: SizeChoice | null;
+}
+
+const longEdge = (w?: number | null, h?: number | null) => Math.max(w || 0, h || 0);
+
+/** The photo's size as one of the choices: what was chosen for it, or what its size shows. */
+export function currentSizeChoice(facts: SizeFacts): SizeChoice | null {
+  if (facts.size_choice) return facts.size_choice;
+  const now = longEdge(facts.width, facts.height);
+  const own = longEdge(facts.original_width, facts.original_height);
+  if (own && Math.abs(now - own) <= 2) return "auto";
+  return SIZE_OPTIONS.find((o) => o.longEdge === now)?.key ?? null;
+}
+
+/** One line under the size buttons, in plain words. */
+export function sizeHint(choice: SizeChoice | null, facts: SizeFacts): string {
+  const own = longEdge(facts.original_width, facts.original_height);
+  const option = SIZE_OPTIONS.find((o) => o.key === choice);
+  if (!option || choice === "auto") return "Its own size, cleaned of compression blur. Clearest for the space it takes.";
+  if (own && option.longEdge && option.longEdge > own) return `Enlarged to ${option.label}: a bigger file, but no extra detail.`;
+  return `Reduced to ${option.label}.`;
+}
+
+/** True when ``choice`` would throw away real detail: smaller than the size it was imported at. */
+export function sizeLosesDetail(choice: SizeChoice, facts: SizeFacts): boolean {
+  const own = longEdge(facts.original_width, facts.original_height);
+  const target = SIZE_OPTIONS.find((o) => o.key === choice)?.longEdge;
+  return Boolean(own && target && target < own - 2);
+}
+
 export function coordinatesLine(lat: number, lon: number): string {
   return `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? "E" : "W"}`;
 }

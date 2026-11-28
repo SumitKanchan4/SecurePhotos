@@ -1,0 +1,96 @@
+"""T40: a photo's size after import: one photo at a time, and Optimize photos (Dashboard)."""
+
+import secrets
+import shutil
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from engine.config import settings
+from engine.database import db_connection, run_migrations
+from engine.main import app
+from engine.services import photo_size
+from engine.services.media_paths import resolve_stored_path, to_db_path
+
+
+@pytest.fixture
+async def library():
+    await run_migrations()
+    folder = settings.data_dir / "originals" / f"t40_{secrets.token_hex(3)}"
+    folder.mkdir(parents=True)
+    ids = {}
+    async with db_connection() as conn:
+        # Only this test's photos count for Optimize.
+        await conn.execute("UPDATE photos SET size_choice = 'auto' WHERE size_choice IS NULL;")
+        for name, now, own, extra in (
+            ("enlarged.avif", (1600, 1200), (400, 300), {}),        # An older version made it "4K".
+            ("own_size.avif", (400, 300), (400, 300), {}),          # Already its own size.
+            ("chosen_8k.avif", (1600, 1200), (400, 300), {"size_choice": "8k"}),  # Sized by hand.
+            ("vault.avif", (1600, 1200), (400, 300), {"is_encrypted": 1}),
+            ("trashed.avif", (1600, 1200), (400, 300), {"trashed_at": "2026-11-28 10:00:00"}),
+        ):
+            Image.new("RGB", now, (120, 140, 160)).save(folder / name, "AVIF", quality=80)
+            cols = {
+                "filename": name, "filepath": to_db_path(folder / name), "file_size": (folder / name).stat().st_size,
+                "mime_type": "image/avif", "width": now[0], "height": now[1], "original_width": own[0], "original_height": own[1],
+                "is_optimized": 1, "is_enhanced": 1, **extra,
+            }
+            cur = await conn.execute(f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))});", tuple(cols.values()))
+            ids[name] = cur.lastrowid
+        await conn.commit()
+    yield ids
+    async with db_connection() as conn:
+        await conn.execute(f"DELETE FROM photos WHERE id IN ({','.join('?' * len(ids))});", tuple(ids.values()))
+        await conn.execute("UPDATE photos SET size_choice = NULL WHERE size_choice = 'auto';")
+        await conn.commit()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+async def _row(photo_id):
+    async with db_connection() as conn:
+        async with conn.execute("SELECT filepath, width, height, file_size, size_choice FROM photos WHERE id = ?;", (photo_id,)) as cur:
+            return await cur.fetchone()
+
+
+async def test_optimize_counts_only_photos_bigger_than_their_own_size(library):
+    summary = await photo_size.optimize_summary()
+    assert summary["count"] == 1  # Not the one at its own size, sized by hand, in the vault or in Trash.
+    assert 0 < summary["frees_bytes"] < summary["bytes"]
+
+
+async def test_optimize_brings_enlarged_photos_back_to_their_own_size(library):
+    before = await _row(library["enlarged.avif"])
+    old_file = resolve_stored_path(before[0])
+    assert old_file is not None and old_file.exists()
+    assert await photo_size.run_optimize() == 1
+    after = await _row(library["enlarged.avif"])
+    assert (after[1], after[2]) == (400, 300)
+    assert after[3] < before[3]
+    assert after[4] is None  # Not a choice of the owner's: Settings still applies to it.
+    assert resolve_stored_path(after[0]) is not None and not old_file.exists()
+    assert (await _row(library["chosen_8k.avif"]))[1:3] == (1600, 1200)  # Left alone.
+    assert (await photo_size.optimize_summary())["count"] == 0
+    assert photo_size.state["running"] is False and photo_size.state["freed_bytes"] > 0
+
+
+async def test_one_photo_can_be_enlarged_and_brought_back(library):
+    photo = library["own_size.avif"]
+    result = await photo_size.resize_photo(photo, "2k")
+    assert result["changed"] and (result["width"], result["height"]) == (2560, 1920)
+    assert (await _row(photo))[4] == "2k"
+    assert (await photo_size.optimize_summary())["count"] == 1  # Sized by hand: not counted (only "enlarged.avif").
+    result = await photo_size.resize_photo(photo, "auto")
+    assert (result["width"], result["height"]) == (400, 300)
+    assert (await _row(photo))[4] == "auto"
+    # Already at its own size: nothing is redone.
+    assert (await photo_size.resize_photo(photo, "auto"))["changed"] is False
+
+
+async def test_the_api_refuses_vault_photos_and_unknown_sizes(library):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post(f"/api/photo-size/{library['vault.avif']}", json={"size": "4k"})).status_code == 409
+        assert (await client.post(f"/api/photo-size/{library['own_size.avif']}", json={"size": "16k"})).status_code == 400
+        assert (await client.post("/api/photo-size/999999999", json={"size": "4k"})).status_code == 404
+        res = await client.get("/api/photo-size/optimize")
+        assert res.status_code == 200 and res.json()["count"] == 1

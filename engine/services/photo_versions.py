@@ -221,7 +221,9 @@ def thumbnail_webp(data: bytes, size: int = 1024) -> bytes:
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
     img = img.filter(ImageFilter.UnsharpMask(radius=1.0, percent=115, threshold=3))
     out = io.BytesIO()
-    img.save(out, "WEBP", quality=88, method=4)
+    from engine.services.thumbnail_service import THUMBNAIL_QUALITY
+
+    img.save(out, "WEBP", quality=THUMBNAIL_QUALITY, method=4)
     return out.getvalue()
 
 

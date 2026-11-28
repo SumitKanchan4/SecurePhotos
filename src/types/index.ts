@@ -96,6 +96,12 @@ export interface PhotoContext {
   albums: { id: number; name: string }[];
   imported_at: string | null;
   copied_into_library: boolean;
+  /** T40: the photo's size now, the size it was imported at, and a size chosen for it alone. */
+  width?: number | null;
+  height?: number | null;
+  original_width?: number | null;
+  original_height?: number | null;
+  size_choice?: "auto" | "2k" | "4k" | "8k" | null;
 }
 
 export interface AlbumItem {

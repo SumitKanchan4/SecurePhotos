@@ -676,6 +676,9 @@ html, body, #root {
   justify-content: center;
   position: relative;
 }
+/* T44: the photo is placed in a layer covering the whole stage, so a zoomed photo fills it. */
+.viewer-zoom-layer { position: absolute; inset: 0; overflow: hidden; }
+.viewer-sharpen-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .viewer-nav {
   position: absolute;
   top: 50%;
@@ -957,6 +960,33 @@ html, body, #root {
 }
 .viewer-text-btn:hover { background: var(--glass-pill-hover); }
 .viewer-text-btn:disabled { opacity: 0.6; cursor: default; }
+/* T40: Own size / 2K / 4K / 8K for one photo, as one segmented control. */
+.viewer-size {
+  display: inline-flex;
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--glass-border);
+}
+.viewer-size-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.viewer-size-btn:hover { background: var(--glass-pill-hover); }
+.viewer-size-btn[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-accent); }
+.viewer-size-btn:disabled { cursor: default; }
+.viewer-size-btn:disabled:not([aria-pressed="true"]) { opacity: 0.6; }
 .viewer-faces { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .viewer-face {
   display: flex;
@@ -3131,6 +3161,18 @@ html, body, #root {
 .dash-job-gain.is-good { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
 .dash-job-gain.is-good svg { color: var(--accent-ink); }
 .dash-job-gain.is-quiet { color: var(--text-secondary); }
+/* T40: Optimize photos is a fifth card with its own button, so five fit in a row when wide. */
+@media (min-width: 1380px) { .dash-jobs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1181px) and (max-width: 1379px) { .dash-jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.dash-job.is-card { cursor: default; }
+.dash-job.is-card:hover { border-color: var(--glass-border); }
+.dash-job-info {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
+  border-radius: var(--radius-full); border: 0; background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.dash-job-info:hover, .dash-job-info[aria-expanded="true"] { background: var(--glass-pill-hover); color: var(--text-primary); }
+.dash-job-about { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.dash-job-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
 /* The storage map: bar parts and rows light each other up. */
 .dash-map { display: flex; flex-direction: column; gap: 12px; }

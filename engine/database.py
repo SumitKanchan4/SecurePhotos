@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS photos (
     edited_at DATETIME,             -- H10: when the improved copy was made
     choice_pending INTEGER NOT NULL DEFAULT 0, -- A8: kept automatically; the user hasn't chosen improved / original / both
     document_source TEXT,           -- A8: 'scan' when "Find in photos" marked it a document (re-checked); NULL = the user
-    restore_checked INTEGER NOT NULL DEFAULT 0 -- After-import P2: the old-photo rules have looked at it (8K waits for this)
+    restore_checked INTEGER NOT NULL DEFAULT 0, -- After-import P2: the old-photo rules have looked at it (8K waits for this)
+    size_choice TEXT                -- T40: 'auto' | '2k' | '4k' | '8k' chosen for this photo alone; NULL = Settings' Photo size
 );
 
 -- ── 2. Albums Table ──────────────────────────────────────────────────────────
@@ -861,6 +862,11 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
         if "restore_checked" not in existing_photo_cols:
             await conn.execute("ALTER TABLE photos ADD COLUMN restore_checked INTEGER NOT NULL DEFAULT 0;")
             await conn.execute("UPDATE photos SET restore_checked = 1;")
+
+        # T40: a size chosen for one photo (Own size / 2K / 4K / 8K in its details); Optimize
+        # leaves such a photo alone.
+        if "size_choice" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_choice TEXT;")
 
         # Owner feedback 2026-11-18: the grid shows each video's length. NULL = not measured yet
         # (filled once in the background); 0 = unknown.

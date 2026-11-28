@@ -126,7 +126,8 @@ async def library(monkeypatch):
                 img = Image.fromarray(pixels.astype(np.uint8))
             img.save(folder / name, "PNG" if name.endswith(".png") else "JPEG")
             cols = {"filename": name, "filepath": to_db_path(folder / name), "file_size": 1, "mime_type": "image/jpeg",
-                    "iso": exposure[0], "aperture": exposure[1], "shutter_speed": exposure[2], **extra}
+                    "iso": exposure[0], "aperture": exposure[1], "shutter_speed": exposure[2],
+                    "is_optimized": 1, **extra}  # Cleaned already: automatic jobs wait for that (T40).
             cur = await conn.execute(
                 f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))});", tuple(cols.values())
             )
@@ -235,6 +236,31 @@ async def test_automatic_jobs_queued_by_an_older_version_are_checked_again(libra
         async with conn.execute("SELECT status, error_message FROM restore_jobs WHERE id = ?;", (phone_job,)) as cur:
             assert tuple(await cur.fetchone()) == ("cancelled", "not_an_old_print")
     await restore_queue.cancel(scan_job)
+
+
+async def test_an_automatic_fix_waits_until_its_photo_is_cleaned(library, monkeypatch):
+    """T40: clean first, then fix ("Fix faded colours" would make compression blocks stronger)."""
+    scan = library["ids"]["colour_scan.jpg"]
+    async with db_connection() as conn:
+        await conn.execute("UPDATE photos SET is_optimized = 0 WHERE id = ?;", (scan,))
+        await conn.commit()
+    (job,) = await restore_queue.enqueue([scan], "fade", {"faces": False}, origin="auto")
+    seen = []
+    monkeypatch.setitem(restore_queue.PROCESSORS, "fade", restore_queue.Processor(models=(), run=lambda data, *a: seen.append(1) or b""))
+
+    async def no(*_args, **_kwargs):
+        return False
+
+    monkeypatch.setattr(restore_queue, "keep_result", no)
+    monkeypatch.setattr(restore_queue, "_holding_auto_jobs", no)
+    monkeypatch.setattr(restore_queue, "_plain_photos_first", no)
+    monkeypatch.setitem(restore_queue.state, "paused", False)
+    assert not await restore_queue.process_next_job() and seen == []  # Not cleaned yet: waits.
+    async with db_connection() as conn:
+        await conn.execute("UPDATE photos SET is_optimized = 1 WHERE id = ?;", (scan,))
+        await conn.commit()
+    assert await restore_queue.process_next_job() and seen == [1]
+    await restore_queue.cancel(job)
 
 
 async def test_originals_replaced_by_mistake_come_back_once(library):

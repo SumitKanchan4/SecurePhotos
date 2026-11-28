@@ -4,6 +4,22 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+### Clearer photos that take less space
+- **Photo size Auto keeps each photo at its own size.** Before, Auto enlarged small photos to 4K and the rest to 8K: the files grew several times bigger without any real detail. Now photos keep their own size, and photos with heavy compression, like those sent over WhatsApp, are cleaned of the blur and blocks it leaves. 2K, 4K and 8K still bring every photo to that size, and Settings says what each choice does.
+- **One photo's size can be changed in its details:** Own size, 2K, 4K or 8K. Reducing a photo below its own size asks first.
+- **Optimize photos** on the Dashboard: photos an earlier version enlarged go back to the size they were imported at. The card shows how many there are and how much space it frees; the info button explains it.
+- **Sharper on screen.** When the viewer shows a photo bigger than its own pixels, it sharpens it lightly.
+- **Smaller thumbnails,** about a third smaller, with no visible change.
+- **Less browser cache on your drive:** the window's cache of photos is limited to 64 MB.
+
+### Improvements look natural
+- **Faces keep their skin tone and texture.** "Sharpen blurry faces" now adds only detail: the skin's colour and light come from the photo, and some of its natural grain stays.
+- **"Fix faded colours" leaves skin tones nearly as they are,** while other colours come back.
+- **Old photos are cleaned before they are fixed,** so fixing colours doesn't bring out compression blocks.
+
+### Zoom like Windows Photos
+- Zooming uses the whole viewer, not just the photo's frame. The mouse wheel and double-click zoom towards the mouse, dragging stops at the photo's edges, and the percentage is of the photo's real pixels (100% = actual size).
+
 ### Fixes
 - **Updates on another computer.** When your drive is plugged into another computer and you update from inside the app, the copy on the drive is now updated. Before, the update was installed on that computer instead, and the drive kept the old version. Nothing is added to that computer.
 - **Updating from 1.0.0 or earlier on another computer.** This first update still installs the old way. Update from the computer you installed SecurePhotos on, or run the new installer and choose the folder on your drive.

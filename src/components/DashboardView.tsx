@@ -17,8 +17,8 @@ import { DuplicatesView } from "./DuplicatesView";
 import { WhatToKeepView } from "./WhatToKeepView";
 import { VideoOptimizerView } from "./VideoOptimizerView";
 import { greeting, justAddedLine, librarySentence, oldOriginalsNote, savedPill, spaceCard, storageLine, worthDoing } from "./dashboard/dashFormat";
-import type { Highlights, OldOriginalsCleanup, SpaceSummary, WorthJob } from "./dashboard/dashFormat";
-import { BroughtBackTile, OnThisDayTile, PeopleTile, WorthDoing, YearTile } from "./dashboard/DashTiles";
+import type { Highlights, OldOriginalsCleanup, OptimizeSummary, SpaceSummary, WorthJob } from "./dashboard/dashFormat";
+import { BroughtBackTile, OnThisDayTile, OptimizePhotosCard, PeopleTile, WorthDoing, YearTile } from "./dashboard/DashTiles";
 
 export type DashboardPage = "overview" | "duplicates" | "videos" | "keep";
 
@@ -62,6 +62,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [spaceSummary, setSpaceSummary] = useState<SpaceSummary | null>(null);
   const [highlights, setHighlights] = useState<Highlights | null>(null);
   const [keep, setKeep] = useState<KeepSummary | null>(null);
+  const [optimize, setOptimize] = useState<OptimizeSummary | null | undefined>(undefined);
   const [page, setPage] = useState<DashboardPage>(initialPage);
   useEffect(() => setPage(initialPage), [initialPage]);
   const back = backTo && page === initialPage && page !== "overview" ? backTo : { label: "Dashboard", onBack: () => setPage("overview") };
@@ -82,7 +83,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         return null;
       }
     };
-    const [o, d, v, e, c, recent, h, k] = await Promise.all([
+    const [o, d, v, e, c, recent, h, k, opt] = await Promise.all([
       json<DashboardOverview>("/api/system/dashboard"),
       json<DuplicateSummaryResponse>("/api/duplicates/summary"),
       json<VideoSummary>("/api/videos/summary"),
@@ -91,7 +92,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       json<PhotoItem[]>("/api/photos?limit=14"),
       json<Highlights>("/api/system/highlights"),
       json<KeepSummary>("/api/restore/choices?limit=1"),
+      json<OptimizeSummary>("/api/photo-size/optimize"),
     ]);
+    setOptimize(opt && typeof opt.count === "number" ? opt : null);
     setRibbon(Array.isArray(recent) ? recent.filter((p) => !p.mime_type?.startsWith("video/")).map((p) => p.id).slice(0, 10) : []);
     setOverview(o);
     setDupes(d);
@@ -108,6 +111,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   useEffect(() => {
     load();
   }, [load]);
+
+  // T40: after Optimize photos, the storage numbers and the library (photo sizes) change.
+  const refreshAfterOptimize = useCallback(() => {
+    void load();
+    onLibraryChanged?.();
+  }, [load, onLibraryChanged]);
 
   const dismissCleanup = async () => {
     setCleanup(null);
@@ -267,7 +276,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      <WorthDoing jobs={jobs} onOpen={openJob} />
+      <WorthDoing
+        jobs={jobs}
+        onOpen={openJob}
+        extra={<OptimizePhotosCard summary={optimize} onChanged={refreshAfterOptimize} />}
+        extraBytes={optimize && !optimize.running ? optimize.frees_bytes : 0}
+      />
     </div>
   );
 };

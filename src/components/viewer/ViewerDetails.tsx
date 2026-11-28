@@ -3,22 +3,28 @@
  * photo was taken, camera, size and quality, file, import, and the people and albums in it.
  * Follows the app theme while the viewer around it stays dark.
  */
-import React from "react";
+import React, { useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, Printer, Sparkles, X } from "lucide-react";
 import type { PhotoContext, PhotoItem } from "../../types";
 import { getApiUrl } from "../../services/api";
 import { openExternal } from "../../services/external";
 import { humanName } from "../../utils/displayName";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import {
+  SIZE_OPTIONS,
   cameraName,
   coordinatesLine,
+  currentSizeChoice,
   dimensionsLine,
   exposureLine,
   formatDay,
   formatTime,
   parseTakenAt,
   printLine,
+  sizeHint,
+  sizeLosesDetail,
   storageLine,
+  type SizeChoice,
 } from "./viewerFormat";
 
 /** One labelled block in the details panel. */
@@ -45,6 +51,10 @@ interface ViewerDetailsProps {
   onCopyPath: () => void;
   onOpenPerson: (id: number) => void;
   onOpenAlbum: (id: number) => void;
+  /** T40: Own size / 2K / 4K / 8K for this photo alone (library photos). */
+  onChangeSize?: (size: SizeChoice) => void;
+  /** The size being made, while it is. */
+  sizeBusy?: SizeChoice | null;
 }
 
 export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
@@ -62,7 +72,17 @@ export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
   onCopyPath,
   onOpenPerson,
   onOpenAlbum,
+  onChangeSize,
+  sizeBusy = null,
 }) => {
+  const [confirmSize, setConfirmSize] = useState<SizeChoice | null>(null);
+  const sizeFacts = context ? { ...context, width: context.width ?? photo.width, height: context.height ?? photo.height } : null;
+  const sizeNow = sizeFacts ? currentSizeChoice(sizeFacts) : null;
+  const pickSize = (size: SizeChoice) => {
+    if (!onChangeSize || !sizeFacts || size === sizeNow) return;
+    if (sizeLosesDetail(size, sizeFacts)) setConfirmSize(size);
+    else onChangeSize(size);
+  };
   const takenDate = parseTakenAt(photo.taken_at);
   const camera = cameraName(photo);
   const exposure = exposureLine(photo);
@@ -109,6 +129,26 @@ export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
       <DetailSection label={isVideo ? "Video" : "Photo"}>
         <p className="viewer-value">{dimensions ?? "Size unknown"}</p>
         <p className="viewer-sub">{storageLine(photo)}</p>
+        {!isVideo && !isVaultItem && onChangeSize && sizeFacts && (
+          <>
+            <div className="viewer-size" role="group" aria-label="Photo size">
+              {SIZE_OPTIONS.map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  className="viewer-size-btn"
+                  aria-pressed={sizeNow === option.key}
+                  disabled={sizeBusy !== null}
+                  onClick={() => pickSize(option.key)}
+                >
+                  {sizeBusy === option.key && <Loader2 size={12} className="spin" />}
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="viewer-sub">{sizeBusy ? "Making it…" : sizeHint(sizeNow, sizeFacts)}</p>
+          </>
+        )}
         {!isVideo && printLine(photo) && <p className="viewer-sub">{printLine(photo)}</p>}
         {!isVideo && !isVaultItem && (
           <button type="button" className="viewer-text-btn" onClick={onDownloadPrint}>
@@ -165,6 +205,20 @@ export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
             ))}
           </div>
         </DetailSection>
+      )}
+
+      {confirmSize && (
+        <ConfirmDialog
+          title={`Reduce this photo to ${SIZE_OPTIONS.find((o) => o.key === confirmSize)?.label}?`}
+          message="It is smaller than the size it was imported at, so some of its detail is removed for good. Choosing Own size later brings back its size, not that detail."
+          confirmLabel="Reduce"
+          onConfirm={() => {
+            const size = confirmSize;
+            setConfirmSize(null);
+            onChangeSize?.(size);
+          }}
+          onCancel={() => setConfirmSize(null)}
+        />
       )}
     </aside>
   );

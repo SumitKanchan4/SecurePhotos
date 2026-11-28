@@ -15,6 +15,12 @@ from engine.config import settings
 
 logger = logging.getLogger("securephotos.thumbnail_service")
 
+# T41 (2026-11-29): 78 instead of 88 makes thumbnails about 36% smaller (88 -> 56 KB on the
+# owner's photos) with no visible change in the grid. Still 1024 px: Stories, video posters and
+# the viewer's first frame show them full screen, and the duplicate fingerprint is made from them.
+# Existing thumbnails are kept (nothing is regenerated on update).
+THUMBNAIL_QUALITY = 78
+
 # Ensure pillow can handle large high-res camera photos
 Image.MAX_IMAGE_PIXELS = 200_000_000
 
@@ -112,8 +118,7 @@ def generate_micro_thumbnail(
         # Apply subtle unsharp mask to restore micro-contrast lost during downsampling
         img = img.filter(ImageFilter.UnsharpMask(radius=1.0, percent=115, threshold=3))
 
-        # Save with crisp WebP compression (quality 88, method 4)
-        img.save(dest_path, "WEBP", quality=88, method=4)
+        img.save(dest_path, "WEBP", quality=THUMBNAIL_QUALITY, method=4)
         return dest_path, img.width, img.height
 
 

@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import type { DuplicateGroupItem, PhotoItem } from "../../types";
 import { DashboardView } from "../DashboardView";
+import { OptimizePhotosCard } from "./DashTiles";
 import { DuplicatesView } from "../DuplicatesView";
 import { VideoOptimizerView } from "../VideoOptimizerView";
 import { formatDuration, oldOriginalsNote, reclaimableBytes, resolveLabel, storageRows } from "./dashFormat";
@@ -106,6 +107,30 @@ describe("old video originals note", () => {
   });
 });
 
+describe("Optimize photos (T40)", () => {
+  const SUMMARY = { count: 470, bytes: 2 * GB, frees_bytes: 1.1 * GB, running: false, done: 0, total: 0, freed_bytes: 0 };
+
+  it("says what it does, asks first, then follows the work to the end", async () => {
+    mockEngine({
+      "POST /api/photo-size/optimize": { ...SUMMARY, running: true, total: 470 },
+      "GET /api/photo-size/optimize": { ...SUMMARY, count: 0, frees_bytes: 0, done: 470, total: 470, freed_bytes: 1.1 * GB },
+    });
+    const onChanged = vi.fn();
+    render(<OptimizePhotosCard summary={SUMMARY} onChanged={onChanged} />);
+    const card = screen.getByRole("article", { name: "Optimize photos" });
+    fireEvent.click(within(card).getByRole("button", { name: "What does Optimize photos do?" }));
+    expect(card).toHaveTextContent("Older versions of SecurePhotos enlarged photos to 4K or 8K");
+    fireEvent.click(within(card).getByRole("button", { name: "Optimize…" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Optimize 470 photos?" });
+    expect(dialog).toHaveTextContent("frees about 1.1 GB");
+    expect(calls.some((c) => c.init?.method === "POST")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Optimize" }));
+    expect(await within(card).findByText("Optimizing… 0 of 470")).toBeInTheDocument();
+    await waitFor(() => expect(onChanged).toHaveBeenCalled(), { timeout: 4000 });
+    expect(card).toHaveTextContent("Your photos are at their own size");
+  });
+});
+
 describe("DashboardView", () => {
   const HIGHLIGHTS = {
     on_this_day: { year: 2023, years_ago: 3, count: 14, photo_ids: [5, 6, 7], story_id: 42 },
@@ -126,6 +151,7 @@ describe("DashboardView", () => {
       "GET /api/system/space-summary": { enhanced: 1204, before_bytes: 30 * GB, after_bytes: 12 * GB, saved_bytes: 18 * GB, kept_8k: 1000, enlarged_small: 204, waiting: 14 },
       "GET /api/system/highlights": HIGHLIGHTS,
       "GET /api/restore/choices": { items: [], total: 21, originals_bytes: 340 * MB, improved_bytes: 1 },
+      "GET /api/photo-size/optimize": { count: 470, bytes: 2 * GB, frees_bytes: 1.1 * GB, running: false, done: 0, total: 0, freed_bytes: 0 },
     });
     const onNavigate = vi.fn();
     const onPlayStory = vi.fn();
@@ -166,11 +192,15 @@ describe("DashboardView", () => {
     expect(useAppStore.getState().pendingMonth).toBe("2026-08");
     expect(within(tiles).getByRole("button", { name: "December: 0 photos" })).toBeDisabled();
 
-    // Worth doing: the same four cards in the same order, each with what it frees.
+    // Worth doing: the same four cards in the same order, each with what it frees, then
+    // Optimize photos (T40, owner 2026-11-29).
     const worth = screen.getByRole("region", { name: "Worth doing" });
-    expect(within(worth).getByText("About 5.0 GB to free")).toBeInTheDocument();
+    expect(within(worth).getByText("About 6.1 GB to free")).toBeInTheDocument();
     const titles = Array.from(worth.querySelectorAll(".dash-job-title")).map((el) => el.textContent);
-    expect(titles).toEqual(["Duplicates", "Big videos", "What to keep", "Empty Trash"]);
+    expect(titles).toEqual(["Duplicates", "Big videos", "What to keep", "Empty Trash", "Optimize photos"]);
+    const optimize = within(worth).getByRole("article", { name: "Optimize photos" });
+    expect(optimize).toHaveTextContent("470 photos bigger than they need to be");
+    expect(optimize).toHaveTextContent("1.1 GB");
     fireEvent.click(within(worth).getByRole("button", { name: /Empty Trash/ }));
     expect(onNavigate).toHaveBeenCalledWith("trash");
     fireEvent.click(within(worth).getByRole("button", { name: /Duplicates/ }));
@@ -200,7 +230,7 @@ describe("DashboardView", () => {
     expect(screen.getAllByRole("button", { name: "Add photos" })).toHaveLength(2);
     // The four cards stay, saying all is good, and still open their page to look again.
     const worth = screen.getByRole("region", { name: "Worth doing" });
-    expect(within(worth).getAllByText("All good")).toHaveLength(4);
+    expect(within(worth).getAllByText("All good")).toHaveLength(4);  // Optimize photos: not known here, so no claim.
     expect(within(worth).getByText("No copies found")).toBeInTheDocument();
     expect(within(worth).getByText("Trash is empty")).toBeInTheDocument();
     fireEvent.click(within(worth).getByRole("button", { name: /Duplicates/ }));

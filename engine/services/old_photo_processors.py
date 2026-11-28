@@ -247,8 +247,26 @@ def fix_faded_colours(rgb: np.ndarray) -> np.ndarray:
     lab = cv2.cvtColor(np.clip(out, 0, 1), cv2.COLOR_RGB2Lab)
     L8 = np.clip(lab[..., 0] * 2.55, 0, 255).astype(np.uint8)
     lab[..., 0] = cv2.createCLAHE(clipLimit=1.6, tileGridSize=(8, 8)).apply(L8).astype(np.float32) / 2.55
-    lab[..., 1:] *= 1.12
+    # T43 (owner, 2026-11-29): richer colour everywhere but on skin, which turned orange.
+    boost = COLOUR_BOOST - (COLOUR_BOOST - SKIN_BOOST) * skin_mask(lab)
+    lab[..., 1:] *= boost[..., None]
     return (np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB), 0, 1) * 255).round().astype(np.uint8)
+
+
+COLOUR_BOOST = 1.12
+SKIN_BOOST = 1.03
+
+
+def skin_mask(lab: np.ndarray) -> np.ndarray:
+    """0..1: how much each pixel looks like skin (any skin tone: warm hue, moderate colour,
+    neither very dark nor very bright), softened so there is no visible edge (T43)."""
+    cv2 = _cv2()
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    hue = np.degrees(np.arctan2(b, a))
+    chroma = np.hypot(a, b)
+    skin = (hue > 15) & (hue < 80) & (chroma > 8) & (chroma < 50) & (L > 20) & (L < 92)
+    soft = cv2.GaussianBlur(skin.astype(np.float32), (0, 0), max(1.0, max(lab.shape[:2]) / 400))
+    return np.clip(soft, 0, 1)
 
 
 def _scratches_first(rgb: np.ndarray, params: Dict[str, Any]):

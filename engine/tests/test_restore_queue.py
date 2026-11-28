@@ -50,7 +50,8 @@ async def env(monkeypatch):
         for name in ("a.jpg", "b.jpg"):
             _jpeg(folder / name)
             cur = await conn.execute(
-                "INSERT INTO photos (filename, filepath, file_size, mime_type) VALUES (?, ?, 100, 'image/jpeg');",
+                # Already cleaned and sized: automatic jobs wait for that (T40).
+                "INSERT INTO photos (filename, filepath, file_size, mime_type, is_optimized) VALUES (?, ?, 100, 'image/jpeg', 1);",
                 (name, to_db_path(folder / name)),
             )
             ids.append(cur.lastrowid)

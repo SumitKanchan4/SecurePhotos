@@ -7,7 +7,7 @@
  * and, set apart, Trash and the lime Move to Vault lock. Nothing sits on the photo
  * except the previous/next arrows; a filmstrip shows the neighbours.
  */
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Check,
   ChevronLeft,
@@ -48,7 +48,14 @@ import { tryAgainLabels } from "./viewer/viewerFormat";
 const SWAP_NOTICE_MS = 10000;
 import { BeforeAfter, ChoiceBar, ImproveMenu, ModelDialog, OldPhotoPanel, VersionSwitch } from "./viewer/OldPhotoPanel";
 import { VideoImproveMenu } from "./viewer/VideoImproveMenu";
-import { VIDEO_TARGETS } from "./viewer/viewerFormat";
+import { VIDEO_TARGETS, type SizeChoice } from "./viewer/viewerFormat";
+import { FIT_VIEW, layout, maxZoom, panBy, realScale, zoomAt, zoomForReal, zoomLabel, type Size, type ZoomView } from "./viewer/zoomGeometry";
+
+/** T44: the + / - buttons and keys zoom by half again; the wheel by a quarter. */
+const ZOOM_STEP = 1.5;
+const WHEEL_STEP = 1.25;
+/** T40: how strongly the screen sharpens an enlarged photo (the comparison's look "C"). */
+const SHARPEN_AMOUNT = 0.55;
 import { TouchUpEditor, useMarks } from "./viewer/TouchUp";
 
 interface LightboxProps {
@@ -95,10 +102,15 @@ export const Lightbox: React.FC<LightboxProps> = ({
   const showToast = useAppStore((state) => state.showToast);
   const isVaultUnlocked = useAppStore((state) => state.isVaultUnlocked);
   const isVaultConfigured = useAppStore((state) => state.isVaultConfigured);
-  const [zoom, setZoom] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  // T44 (owner, 2026-11-29): zoom like Windows Photos (see viewer/zoomGeometry): the zoomed photo
+  // fills the viewer, zooms towards the mouse, stops at its edges, shows real-pixel percentages.
+  const [view, setView] = useState<ZoomView>(FIT_VIEW);
+  const zoom = view.z;
   const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef({ mouseX: 0, mouseY: 0, startPanX: 0, startPanY: 0 });
+  const dragStartRef = useRef<{ mouseX: number; mouseY: number; view: ZoomView }>({ mouseX: 0, mouseY: 0, view: FIT_VIEW });
+  const mediaRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<Size>({ w: 0, h: 0 });
+  const [naturalSize, setNaturalSize] = useState<Size | null>(null);
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   const [showInfo, setShowInfo] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
@@ -109,6 +121,10 @@ export const Lightbox: React.FC<LightboxProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [isEnhancing4K, setIsEnhancing4K] = useState(false);
   const [videoVersion, setVideoVersion] = useState(0);
+  // T40: a photo whose size was changed here gets new addresses, so the browser's cache of the
+  // old file (kept a day) isn't shown.
+  const [sizeVersions, setSizeVersions] = useState<Record<number, number>>({});
+  const [sizeBusy, setSizeBusy] = useState<SizeChoice | null>(null);
   const appTheme = useAppStore((state) => state.theme);
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
   const [context, setContext] = useState<PhotoContext | null>(null);
@@ -127,18 +143,34 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   const isVaultItem = Boolean(currentPhoto?.is_encrypted);
   const vaultStreamUrl = getApiUrl(`/api/vault/stream/${currentPhoto?.id}`);
-  const previewUrl = isVaultItem 
-    ? vaultStreamUrl 
-    : getApiUrl(`/api/photos/${currentPhoto?.id}/preview`);
-  const originalUrl = isVaultItem 
-    ? vaultStreamUrl 
-    : getApiUrl(`/api/photos/${currentPhoto?.id}/original${videoVersion > 0 ? `?v=${videoVersion}` : ""}`);
+  const sizeVersion = currentPhoto ? sizeVersions[currentPhoto.id] ?? 0 : 0;
+  const previewUrl = isVaultItem
+    ? vaultStreamUrl
+    : getApiUrl(`/api/photos/${currentPhoto?.id}/preview${sizeVersion > 0 ? `?rev=${sizeVersion}` : ""}`);
+  // (`s` is the session-retry mark, see mediaSession.withRetryMark: a different name here.)
+  const originalUrl = isVaultItem
+    ? vaultStreamUrl
+    : getApiUrl(`/api/photos/${currentPhoto?.id}/original${videoVersion > 0 || sizeVersion > 0 ? `?v=${videoVersion}&rev=${sizeVersion}` : ""}`);
   const videoStreamUrl = isVaultItem
     ? vaultStreamUrl
     : getApiUrl(`/api/videos/${currentPhoto?.id}/stream${videoVersion > 0 ? `?v=${videoVersion}` : ""}`);
   const thumbnailUrl = isVaultItem 
     ? getApiUrl(`/api/vault/thumbnail/${currentPhoto?.id}`) 
     : getApiUrl(`/api/photos/${currentPhoto?.id}/thumbnail`);
+
+  // T44: the stage (measured; the window as a stand-in before the first measure) and the photo's
+  // size (from the library, else from the loaded image, else the stage's shape).
+  const stageNow = useMemo<Size>(
+    () => (stageSize.w > 0 && stageSize.h > 0 ? stageSize : { w: Math.max(1, window.innerWidth - 28), h: Math.max(1, window.innerHeight - 168) }),
+    [stageSize],
+  );
+  const photoW = currentPhoto?.width || naturalSize?.w || stageNow.w;
+  const photoH = currentPhoto?.height || naturalSize?.h || stageNow.h;
+  const photoSize = useMemo<Size>(() => ({ w: photoW, h: photoH }), [photoW, photoH]);
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const zoomBy = (factor: number, point?: { x: number; y: number }) =>
+    setView((v) => zoomAt(stageNow, photoSize, v, v.z * factor, point ?? { x: stageNow.w / 2, y: stageNow.h / 2 }, dpr));
+  const maxZ = maxZoom(stageNow, photoSize, dpr);
 
   // A8 (smooth loading): a 2560 px preview at "fit" (the engine makes it once; ~7x faster to
   // decode than the 8K photo); the full photo only once the user zooms in. The grid's thumbnail
@@ -164,8 +196,8 @@ export const Lightbox: React.FC<LightboxProps> = ({
     if (currentPhoto) {
       setIsFavorite(currentPhoto.is_favorite);
       setIsPinned(Boolean(currentPhoto.is_pinned));
-      setZoom(1);
-      setPanOffset({ x: 0, y: 0 });
+      setView(FIT_VIEW);
+      setNaturalSize(null);
       setIsDragging(false);
       setIsPreviewLoaded(false);
       setPreviewHasError(false);
@@ -222,6 +254,38 @@ export const Lightbox: React.FC<LightboxProps> = ({
     };
   }, [isOpen, showInfo, contextPhotoId]);
 
+  // T40: Own size / 2K / 4K / 8K for this photo alone.
+  const changeSize = async (size: SizeChoice) => {
+    if (!currentPhoto || sizeBusy) return;
+    const photoId = currentPhoto.id;
+    setSizeBusy(size);
+    try {
+      const res = await apiFetch(`/api/photo-size/${photoId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ size }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const result: { width: number; height: number; changed: boolean } = await res.json();
+      const known = contextCache.current.get(photoId);
+      if (known) {
+        const next = { ...known, width: result.width, height: result.height, size_choice: size };
+        contextCache.current.set(photoId, next);
+        if (contextPhotoId === photoId) setContext(next);
+      }
+      if (result.changed) {
+        setSizeVersions((v) => ({ ...v, [photoId]: (v[photoId] ?? 0) + 1 }));
+        setFullLoadedUrl(null);
+        onLibraryChanged?.();
+      }
+      showToast(size === "auto" ? "This photo is at its own size." : `This photo is now ${size.toUpperCase()}.`, "success");
+    } catch {
+      showToast("The size couldn't be changed. Please try again.", "warning");
+    } finally {
+      setSizeBusy(null);
+    }
+  };
+
   // Keyboard navigation shortcuts. The listener is added once while the viewer is open and
   // always calls the latest handler: re-adding it on every render meant a key that caused a
   // re-render mid-event (Escape also clears the selection) never reached the viewer.
@@ -236,12 +300,11 @@ export const Lightbox: React.FC<LightboxProps> = ({
       if (isDownloadMenuOpen) setIsDownloadMenuOpen(false);
       else onClose();
     } else if (!isVideo && (e.key === "+" || e.key === "=")) {
-      setZoom((z) => Math.min(z + 0.5, 4));
+      zoomBy(ZOOM_STEP);
     } else if (!isVideo && e.key === "-") {
-      handleZoomOut();
+      zoomBy(1 / ZOOM_STEP);
     } else if (!isVideo && e.key === "0") {
-      setZoom(1);
-      setPanOffset({ x: 0, y: 0 });
+      setView(FIT_VIEW);
     } else if ((e.key === "i" || e.key === "I") && !e.ctrlKey && !e.metaKey) {
       setShowInfo((prev) => !prev);
     } else if (e.key === "ArrowRight" || e.key === "j" || e.key === "J") {
@@ -283,18 +346,24 @@ export const Lightbox: React.FC<LightboxProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen]);
 
-  // Window drag/pan listener when zoomed into photos
+  // T44: the stage's size, for the zoom geometry (it changes with the window and the details panel).
+  useEffect(() => {
+    const el = mediaRef.current;
+    if (!isOpen || !el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isOpen, currentPhoto?.id]);
+
+  // Window drag/pan listener when zoomed into photos; panning stops at the photo's edges (T44).
   useEffect(() => {
     if (!isOpen || !isDragging) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      const deltaX = e.clientX - dragStartRef.current.mouseX;
-      const deltaY = e.clientY - dragStartRef.current.mouseY;
-      const maxPan = (zoom - 1) * 450;
-      setPanOffset({
-        x: Math.max(-maxPan, Math.min(maxPan, dragStartRef.current.startPanX + deltaX)),
-        y: Math.max(-maxPan, Math.min(maxPan, dragStartRef.current.startPanY + deltaY)),
-      });
+      const start = dragStartRef.current;
+      setView(panBy(stageNow, photoSize, start.view, e.clientX - start.mouseX, e.clientY - start.mouseY));
     };
 
     const handleMouseUp = () => {
@@ -307,7 +376,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [isOpen, isDragging, zoom]);
+  }, [isOpen, isDragging, stageNow, photoSize]);
 
   // H10: old-photo improvements for the open photo (nothing shows until the user asks).
   const old = useOldPhoto(currentPhoto, isOpen);
@@ -337,49 +406,55 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   if (!isOpen || !currentPhoto) return null;
 
-  const handleZoomOut = () => {
-    setZoom((z) => {
-      const next = Math.max(z - 0.5, 1);
-      if (next === 1) setPanOffset({ x: 0, y: 0 });
-      return next;
-    });
+  const handleZoomOut = () => zoomBy(1 / ZOOM_STEP);
+
+  // A point in the stage (CSS px) from a mouse event.
+  const stagePoint = (e: React.MouseEvent) => {
+    const rect = mediaRef.current?.getBoundingClientRect();
+    return rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : { x: stageNow.w / 2, y: stageNow.h / 2 };
+  };
+  // Like Windows: double-click goes between Fit and the photo's real pixels (100%), at the mouse.
+  // A small photo already shown bigger than 100% zooms in a little further instead.
+  const closeUpZoom = () => {
+    const z100 = zoomForReal(stageNow, photoSize, 1, dpr);
+    return z100 > 1.2 ? z100 : 2.5;
   };
 
-  const handleImageDoubleClick = () => {
-    if (zoom > 1) {
-      setZoom(1);
-      setPanOffset({ x: 0, y: 0 });
-    } else {
-      setZoom(2.5);
-    }
+  const handleImageDoubleClick = (e: React.MouseEvent) => {
+    if (zoom > 1.001) setView(FIT_VIEW);
+    else setView((v) => zoomAt(stageNow, photoSize, v, closeUpZoom(), stagePoint(e), dpr));
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (zoom <= 1) return;
+    if (zoom <= 1.001) return;
     e.preventDefault();
     setIsDragging(true);
-    dragStartRef.current = {
-      mouseX: e.clientX,
-      mouseY: e.clientY,
-      startPanX: panOffset.x,
-      startPanY: panOffset.y,
-    };
+    dragStartRef.current = { mouseX: e.clientX, mouseY: e.clientY, view };
   };
 
+  // The wheel zooms, towards the mouse (Windows Photos does the same).
   const handleWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey || zoom > 1) {
-      e.preventDefault();
-      if (e.deltaY < 0) {
-        setZoom((z) => Math.min(z + 0.25, 4));
-      } else {
-        setZoom((z) => {
-          const next = Math.max(z - 0.25, 1);
-          if (next === 1) setPanOffset({ x: 0, y: 0 });
-          return next;
-        });
-      }
-    }
+    if (isVideo) return;
+    e.preventDefault();
+    zoomBy(e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP, stagePoint(e));
   };
+
+  // Where the photo goes in the stage, and whether the screen sharpens it (T40, T44).
+  const box = layout(stageNow, photoSize, view);
+  // Whole pixels: at 100% each photo pixel lands on one screen pixel, crisp, never half-way between.
+  const photoBox: React.CSSProperties = {
+    position: "absolute",
+    left: Math.round(box.left),
+    top: Math.round(box.top),
+    width: Math.round(box.width),
+    height: Math.round(box.height),
+    maxWidth: "none",
+    maxHeight: "none",
+  };
+  const shownReal = realScale(stageNow, photoSize, view, dpr);
+  // Only while it is enlarged (above its own pixels) and not hugely: up close, pixels should look like pixels.
+  const sharpenOnScreen = shownReal > 1.05 && shownReal <= 3 && box.width * box.height <= 4 * stageNow.w * stageNow.h;
+  const sharpenRadius = Math.min(2.5, Math.max(0.4, 0.45 * (shownReal / dpr)));
 
   const executeRestore = async (photoId: number) => {
     try {
@@ -614,24 +689,19 @@ export const Lightbox: React.FC<LightboxProps> = ({
           {!isVideo && !isDocumentView && (
             // Owner feedback 2026-11-18: zoom needs visible buttons (wheel, double-click and +/- still work).
             <div className="viewer-zoom" role="group" aria-label="Zoom">
-              <button type="button" className="viewer-zoom-btn" aria-label="Zoom out" title="Zoom out (-)" disabled={zoom <= 1} onClick={handleZoomOut}>
+              <button type="button" className="viewer-zoom-btn" aria-label="Zoom out" title="Zoom out (-)" disabled={zoom <= 1.001} onClick={handleZoomOut}>
                 <ZoomOut size={15} />
               </button>
               <button
                 type="button"
                 className="viewer-zoom-pill"
-                aria-label={zoom > 1 ? "Fit to screen" : "Zoom to 200%"}
-                title={zoom > 1 ? "Back to fit (0)" : "Zoom in (double-click the photo)"}
-                onClick={() => {
-                  if (zoom > 1) {
-                    setZoom(1);
-                    setPanOffset({ x: 0, y: 0 });
-                  } else setZoom(2);
-                }}
+                aria-label={zoom > 1.001 ? "Fit to screen" : "Zoom to actual size"}
+                title={zoom > 1.001 ? "Back to fit (0)" : "Actual size (double-click the photo)"}
+                onClick={() => (zoom > 1.001 ? setView(FIT_VIEW) : zoomBy(closeUpZoom()))}
               >
-                {zoom > 1 ? `${Math.round(zoom * 100)}%` : "Fit"}
+                {zoomLabel(stageNow, photoSize, view, dpr)}
               </button>
-              <button type="button" className="viewer-zoom-btn" aria-label="Zoom in" title="Zoom in (+)" disabled={zoom >= 4} onClick={() => setZoom((z) => Math.min(z + 0.5, 4))}>
+              <button type="button" className="viewer-zoom-btn" aria-label="Zoom in" title="Zoom in (+)" disabled={zoom >= maxZ - 0.001} onClick={() => zoomBy(ZOOM_STEP)}>
                 <ZoomIn size={15} />
               </button>
             </div>
@@ -788,7 +858,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
               <ChevronRight size={22} strokeWidth={2.4} />
             </button>
           )}
-          <div className="viewer-media">
+          <div className="viewer-media" ref={mediaRef}>
             {/* Instant Thumbnail Low-Res Backdrop while High-Res Loads (Photos only) */}
             {!isVideo && !isVaultItem && !isPreviewLoaded && !previewHasError && (
               <img
@@ -1156,18 +1226,18 @@ export const Lightbox: React.FC<LightboxProps> = ({
                 </div>
               </div>
             ) : (
-              <div
-                onWheel={handleWheel}
-                style={{
-                  maxWidth: "94%",
-                  maxHeight: "90%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  overflow: "hidden",
-                  position: "relative",
-                }}
-              >
+              // T44: the photo's layer covers the whole stage, so a zoomed photo fills the viewer.
+              <div className="viewer-zoom-layer" onWheel={handleWheel}>
+                {sharpenOnScreen && (
+                  // T40: a light unsharp mask while the photo is shown bigger than its own pixels
+                  // (the screen side of the owner's chosen look); sized to how much it is enlarged.
+                  <svg className="viewer-sharpen-defs" aria-hidden="true" focusable="false">
+                    <filter id="viewer-sharpen" colorInterpolationFilters="sRGB">
+                      <feGaussianBlur in="SourceGraphic" stdDeviation={sharpenRadius} result="soft" />
+                      <feComposite in="SourceGraphic" in2="soft" operator="arithmetic" k1={0} k2={1 + SHARPEN_AMOUNT} k3={-SHARPEN_AMOUNT} k4={0} />
+                    </filter>
+                  </svg>
+                )}
                 {!isPreviewLoaded && (
                   // The grid's thumbnail (already cached) shows at once while the photo loads.
                   <img
@@ -1176,22 +1246,18 @@ export const Lightbox: React.FC<LightboxProps> = ({
                     aria-hidden="true"
                     data-testid="viewer-placeholder"
                     draggable={false}
-                    style={{
-                      maxWidth: "100%",
-                      maxHeight: "calc(100vh - 168px)",
-                      width: currentPhoto.width && currentPhoto.height ? `min(100%, calc((100vh - 168px) * ${currentPhoto.width / currentPhoto.height}))` : undefined,
-                      aspectRatio: currentPhoto.width && currentPhoto.height ? `${currentPhoto.width} / ${currentPhoto.height}` : undefined,
-                      objectFit: "contain",
-                      borderRadius: "10px",
-                      userSelect: "none",
-                    }}
+                    style={{ ...photoBox, objectFit: "cover", borderRadius: zoom > 1.001 ? 0 : "10px", userSelect: "none" }}
                   />
                 )}
                 <img
                   src={previewHasError ? thumbnailUrl : primaryImageUrl}
                   alt={title}
                   decoding="async"
-                  onLoad={() => setIsPreviewLoaded(true)}
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    if (img.naturalWidth && img.naturalHeight) setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                    setIsPreviewLoaded(true);
+                  }}
                   onError={() => {
                     setPreviewHasError(true);
                     setIsPreviewLoaded(true);
@@ -1200,16 +1266,14 @@ export const Lightbox: React.FC<LightboxProps> = ({
                   onDoubleClick={handleImageDoubleClick}
                   draggable={false}
                   style={{
-                    maxWidth: "100%",
-                    maxHeight: "calc(100vh - 168px)",
-                    objectFit: "contain",
-                    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom})`,
-                    transition: isDragging ? "none" : zoom === 1 ? "transform 0.15s ease, opacity 0.25s ease" : "transform 0.08s ease-out",
+                    ...photoBox,
+                    objectFit: "fill",
+                    filter: sharpenOnScreen ? "url(#viewer-sharpen)" : undefined,
+                    transition: isDragging ? "opacity 0.25s ease" : "left 0.1s ease-out, top 0.1s ease-out, width 0.1s ease-out, height 0.1s ease-out, opacity 0.25s ease",
                     // Until it has loaded it sits invisibly over the thumbnail, then fades in.
                     opacity: isPreviewLoaded ? 1 : 0,
-                    ...(isPreviewLoaded ? {} : { position: "absolute" as const, inset: 0, margin: "auto" }),
-                    borderRadius: "10px",
-                    cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "default",
+                    borderRadius: zoom > 1.001 ? 0 : "10px",
+                    cursor: zoom > 1.001 ? (isDragging ? "grabbing" : "grab") : "zoom-in",
                     userSelect: "none",
                   }}
                 />
@@ -1407,6 +1471,8 @@ export const Lightbox: React.FC<LightboxProps> = ({
           onCopyPath={copyStoragePath}
           onOpenPerson={(id) => openInSection("people", id)}
           onOpenAlbum={(id) => openInSection("albums", id)}
+          onChangeSize={isDocumentView ? undefined : (size) => void changeSize(size)}
+          sizeBusy={sizeBusy}
         />
       )}
     </div>
