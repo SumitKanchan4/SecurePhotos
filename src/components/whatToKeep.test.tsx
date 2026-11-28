@@ -21,7 +21,8 @@ function mockEngine() {
       }
       const left = ITEMS.filter((i) => !posts.some((p) => (p as { photo_ids: number[] }).photo_ids.includes(i.photo_id)));
       const originals = left.reduce((n, i) => n + i.original_size, 0);
-      return new Response(JSON.stringify({ items: left, total: left.length, originals_bytes: originals, improved_bytes: 0 }), { status: 200 });
+      const improved = left.reduce((n, i) => n + i.improved_size, 0);
+      return new Response(JSON.stringify({ items: left, total: left.length, originals_bytes: originals, improved_bytes: improved }), { status: 200 });
     }),
   );
   return posts;
@@ -69,6 +70,19 @@ describe("What to keep", () => {
     expect(posts).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep improved" }));
     await waitFor(() => expect(posts).toEqual([{ photo_ids: [70, 80], choice: "keep_improved" }]));
+  });
+
+  it("keeps the originals for all after asking, and says what that frees (T38)", async () => {
+    const posts = mockEngine();
+    render(<WhatToKeepView onBack={vi.fn()} onOpenPhoto={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Keep originals for all…" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Keep the 2 originals?" });
+    expect(dialog).toHaveTextContent("improved photos go to Trash");
+    expect(dialog).toHaveTextContent("frees about 2.0 MB");
+    expect(posts).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep originals" }));
+    await waitFor(() => expect(posts).toEqual([{ photo_ids: [70, 80], choice: "keep_original" }]));
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Kept 2 originals. The improved photos are in Trash for 30 days.", "success");
   });
 
   it("Keep both for all", async () => {

@@ -212,6 +212,28 @@ def add_colour(data: bytes, params: Dict[str, Any], progress: Callable[[int], No
 # ── Fix faded colours ───────────────────────────────────────────────────────
 
 
+# T37 (owner, 2026-11-29): "no camera data" also matches every photo sent over WhatsApp (it
+# strips that data), so on its own it sent ordinary phone photos to "Fix faded colours". A faded
+# colour print has no real black left: even its darkest tones are lifted. Measured on the
+# owner's 8 colour scans (0.35-0.55) and 499 WhatsApp photos (all below 0.30).
+FADED_BLACK = 0.32
+
+
+def darkest_tone(rgb: np.ndarray) -> float:
+    """How lifted the darkest tones are (0-1): the 0.5th percentile of the most lifted colour
+    channel, on a 512 px copy. Near 0 for a photo with real blacks."""
+    cv2 = _cv2()
+    scale = 512 / max(rgb.shape[:2])
+    small = cv2.resize(rgb, (max(1, int(rgb.shape[1] * scale)), max(1, int(rgb.shape[0] * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else rgb
+    lows = np.percentile(small.reshape(-1, 3).astype(np.float32) / 255.0, 0.5, axis=0)
+    return float(lows.max())
+
+
+def looks_faded(rgb: np.ndarray) -> bool:
+    """A colour photo whose colours have faded like an old print (see :data:`FADED_BLACK`)."""
+    return darkest_tone(rgb) >= FADED_BLACK
+
+
 def fix_faded_colours(rgb: np.ndarray) -> np.ndarray:
     """Recipe Q: per-channel black/white points, gentle local contrast, slightly richer colour."""
     cv2 = _cv2()

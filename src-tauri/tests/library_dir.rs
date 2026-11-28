@@ -35,3 +35,15 @@ fn development_settings_come_first_in_the_engines_order() {
 fn an_update_installs_into_the_folder_the_app_runs_from() {
     assert_eq!(update_install_dir_arg(Path::new(r"G:\My Photos App")), r"/D=G:\My Photos App");
 }
+
+/// T36: tauri-plugin-updater adds our installer arguments (the `/D=` above) only to an existing
+/// `plugins.updater.windows` section. Without it they are dropped silently, and an update on
+/// another PC installs into that PC's folder instead of the drive.
+#[test]
+fn the_updater_config_keeps_our_installer_arguments() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let windows = &config["plugins"]["updater"]["windows"];
+    assert!(windows.is_object(), "plugins.updater.windows is missing: the updater would drop /D=");
+    assert_eq!(windows["installMode"], "passive");
+}

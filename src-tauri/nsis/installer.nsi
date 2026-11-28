@@ -8,7 +8,16 @@
 ;   defined in nsis-hooks.nsh), and the step that deleted the AppData folders is gone.
 ;   SecurePhotos keeps nothing there; the library is in the install folder.
 ;
-; When @tauri-apps/cli is updated, take the new version's template and make the same two
+; Changed for SecurePhotos (T36, owner 2026-11-29): the app lives on an external drive that is
+; plugged into several PCs, and an update installs into the folder the app runs from.
+; - An update registers the app on this PC (Apps list, remembered folder, Start menu and desktop
+;   shortcuts) only when this PC already has that same folder registered (SpDecideRegistration).
+;   Updating a drive copy on another PC, or a second copy on this PC, leaves this PC as it was.
+; - The uninstaller removes this PC's registration only when it belongs to the folder being
+;   removed, and then also forgets the remembered folder, so an old folder can't take over
+;   a later update.
+;
+; When @tauri-apps/cli is updated, take the new version's template and make the same
 ; changes (search for "SecurePhotos" below).
 
 Unicode true
@@ -88,6 +97,7 @@ Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
+Var SpRegisterHere ; SecurePhotos (T36): 1 when this install may register the app on this PC
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -640,6 +650,9 @@ SectionEnd
 Section Install
   SetOutPath $INSTDIR
 
+  ; SecurePhotos (T36): decided before the hook, which also removes the desktop shortcut.
+  Call SpDecideRegistration
+
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
@@ -679,6 +692,9 @@ Section Install
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; SecurePhotos (T36): registry and shortcuts only where this install belongs to this PC.
+  ${If} $SpRegisterHere = 1
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -731,6 +747,8 @@ Section Install
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
+
+  ${EndIf} ; SecurePhotos (T36): $SpRegisterHere
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
@@ -850,6 +868,12 @@ Section Uninstall
     ${EndIf}
   ${EndIf}
 
+  ; SecurePhotos (T36): this PC's registration may belong to another copy (an install on this
+  ; PC while this uninstaller removes a copy on a drive). Touch it only when it is this folder's.
+  ReadRegStr $R8 SHCTX "${UNINSTKEY}" "InstallLocation"
+  ${If} $R8 == ""
+  ${OrIf} $R8 == "$\"$INSTDIR$\""
+
   ; Remove registry information for add/remove programs
   !if "${INSTALLMODE}" == "both"
     DeleteRegKey SHCTX "${UNINSTKEY}"
@@ -865,6 +889,19 @@ Section Uninstall
   ; We do this when not updating (to preserve the registry value on updates)
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+  ${EndIf}
+
+  ${EndIf} ; SecurePhotos (T36): this folder's registration
+
+  ; SecurePhotos (T36): forget the remembered folder when it is this one, so a later update
+  ; can't be sent back to a folder that was uninstalled (Tauri did this only with the app-data
+  ; checkbox, which T34 removed). Kept during an update, which installs into it again.
+  ${If} $UpdateMode <> 1
+    ReadRegStr $R8 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $R8 == $INSTDIR
+      DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+      DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+    ${EndIf}
   ${EndIf}
 
   ; SecurePhotos: nothing in AppData to delete (no app-data checkbox).
@@ -884,6 +921,26 @@ Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
   StrCmp $4 "" +2 0
     StrCpy $INSTDIR $4
+FunctionEnd
+
+; SecurePhotos (T36): sets $SpRegisterHere. A normal install always registers the app on this
+; PC. An update (the in-app updater passes /UPDATE and /D=<the folder the app runs from>)
+; registers it only when this PC already has that folder registered, or, with nothing
+; remembered, when it is the standard folder on this PC. Updating a drive copy on another PC,
+; or a second copy on this PC, so leaves no entries or shortcuts behind.
+Function SpDecideRegistration
+  StrCpy $SpRegisterHere 1
+  ${If} $UpdateMode <> 1
+    Return
+  ${EndIf}
+  ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
+  ${If} $0 == ""
+    ${If} $INSTDIR != "$LOCALAPPDATA\${PRODUCTNAME}"
+      StrCpy $SpRegisterHere 0
+    ${EndIf}
+  ${ElseIf} $0 != $INSTDIR
+    StrCpy $SpRegisterHere 0
+  ${EndIf}
 FunctionEnd
 
 Function Skip

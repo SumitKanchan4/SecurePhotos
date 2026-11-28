@@ -44,9 +44,11 @@ export const WhatToKeepView: React.FC<WhatToKeepViewProps> = ({ onBack, backLabe
   const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [busy, setBusy] = useState<number | "all" | null>(null);
-  const [confirmAll, setConfirmAll] = useState(false);
-  // What "Keep improved for all" frees: every waiting pair's original (all pairs, not only this page).
+  // "Keep improved for all" and "Keep originals for all" (T38) each ask first.
+  const [confirmAll, setConfirmAll] = useState<"keep_improved" | "keep_original" | null>(null);
+  // What each "for all" frees: every waiting pair's original, or improved copy (all pairs, not only this page).
   const [originalsBytes, setOriginalsBytes] = useState(0);
+  const [improvedBytes, setImprovedBytes] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +58,7 @@ export const WhatToKeepView: React.FC<WhatToKeepViewProps> = ({ onBack, backLabe
         setPairs(Array.isArray(data?.items) ? data.items : []);
         setTotal(Number(data?.total) || 0);
         setOriginalsBytes(Number(data?.originals_bytes) || 0);
+        setImprovedBytes(Number(data?.improved_bytes) || 0);
       }
     } catch {
       /* Shown as empty; the pill tries again. */
@@ -86,7 +89,7 @@ export const WhatToKeepView: React.FC<WhatToKeepViewProps> = ({ onBack, backLabe
       showToast("Your choice couldn't be saved. Please try again.", "warning");
     } finally {
       setBusy(null);
-      setConfirmAll(false);
+      setConfirmAll(null);
     }
   };
 
@@ -104,10 +107,13 @@ export const WhatToKeepView: React.FC<WhatToKeepViewProps> = ({ onBack, backLabe
         <div style={{ flex: 1 }} />
         {pairs.length > 0 && (
           <>
+            <button type="button" className="dash-btn" disabled={busy !== null} onClick={() => setConfirmAll("keep_original")}>
+              Keep originals for all…
+            </button>
             <button type="button" className="dash-btn" disabled={busy !== null} onClick={() => void choose(pairs.map((p) => p.photo_id), "keep_both", "all")}>
               Keep both for all
             </button>
-            <button type="button" className="dash-btn dash-btn-primary" disabled={busy !== null} onClick={() => setConfirmAll(true)}>
+            <button type="button" className="dash-btn dash-btn-primary" disabled={busy !== null} onClick={() => setConfirmAll("keep_improved")}>
               Keep improved for all…
             </button>
           </>
@@ -162,14 +168,24 @@ export const WhatToKeepView: React.FC<WhatToKeepViewProps> = ({ onBack, backLabe
         </ul>
       )}
 
-      {confirmAll && (
+      {confirmAll === "keep_improved" && (
         <ConfirmDialog
           title={`Keep the improved ${pairs.length === 1 ? "photo" : `${pairs.length} photos`}?`}
           message={`The ${pairs.length === 1 ? "original goes" : "originals go"} to Trash, where you can restore ${pairs.length === 1 ? "it" : "them"} for 30 days. Emptying Trash frees about ${formatSize(originalsBytes)}.`}
           confirmLabel="Keep improved"
           busy={busy === "all"}
           onConfirm={() => void choose(pairs.map((p) => p.photo_id), "keep_improved", "all")}
-          onCancel={() => setConfirmAll(false)}
+          onCancel={() => setConfirmAll(null)}
+        />
+      )}
+      {confirmAll === "keep_original" && (
+        <ConfirmDialog
+          title={`Keep the ${pairs.length === 1 ? "original" : `${pairs.length} originals`}?`}
+          message={`The improved ${pairs.length === 1 ? "photo goes" : "photos go"} to Trash, where you can restore ${pairs.length === 1 ? "it" : "them"} for 30 days. Emptying Trash frees about ${formatSize(improvedBytes)}.`}
+          confirmLabel="Keep originals"
+          busy={busy === "all"}
+          onConfirm={() => void choose(pairs.map((p) => p.photo_id), "keep_original", "all")}
+          onCancel={() => setConfirmAll(null)}
         />
       )}
     </div>

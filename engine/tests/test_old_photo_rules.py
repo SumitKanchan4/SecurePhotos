@@ -48,6 +48,21 @@ def test_one_job_per_photo(grey, faces, auto, expected):
     assert old_photo_rules.plan(grey, faces, auto) == expected
 
 
+def test_a_faded_print_is_told_apart_from_an_ordinary_colour_photo():
+    """T37: lifted blacks mark a faded print (calibrated on the owner's scans and WhatsApp photos)."""
+    from engine.services.old_photo_processors import FADED_BLACK, darkest_tone, looks_faded
+
+    rng = np.random.default_rng(37)
+    scene = np.clip(np.linspace(0, 255, 800)[None, :, None] + rng.normal(0, 12, (600, 800, 3)), 0, 255)
+    print_ = 0.5 * scene + np.array([125, 95, 80])  # Faded and warm: the darkest tone is about 0.3-0.5.
+    assert not looks_faded(scene.astype(np.uint8))
+    assert looks_faded(np.clip(print_, 0, 255).astype(np.uint8))
+    # A warm, lamp-lit room lifts the red shadows a little: still an ordinary photo.
+    lamp = scene.copy()
+    lamp[..., 0] = np.clip(lamp[..., 0] * 0.6 + 60, 0, 255)
+    assert darkest_tone(lamp.astype(np.uint8)) < FADED_BLACK
+
+
 def _graphic(rgb):
     from engine.services.old_photo_processors import looks_like_a_graphic
 
@@ -87,6 +102,9 @@ async def library(monkeypatch):
         for name, colour, exposure, extra in (
             ("grey_scan.jpg", (128, 128, 128), (None, None, None), {}),
             ("colour_scan.jpg", (200, 60, 50), (None, None, None), {}),
+            # T37: sent over WhatsApp, so no camera data, but its colours aren't faded.
+            ("IMG-20150830-WA0001.jpg", (200, 60, 50), (None, None, None), {}),
+            ("IMG-20150830-WA0002.jpg", (200, 60, 50), (None, None, None), {}),
             ("grey_phone.jpg", (128, 128, 128), (100, 1.8, "1/120"), {}),
             ("grey_vault.jpg", (128, 128, 128), (None, None, None), {"is_encrypted": 1}),
             ("grey_doc.jpg", (128, 128, 128), (None, None, None), {"is_document": 1}),
@@ -102,7 +120,10 @@ async def library(monkeypatch):
                     img.paste((40, 90, 200), (48, 0, 96, 72))  # Varied colours: a colour photo.
                 # Film grain and real-world light: a photo is never one flat background.
                 grain = np.random.default_rng(len(name)).normal(0, 22, (72, 96, 1)) + np.linspace(-40, 40, 96)[None, :, None]
-                img = Image.fromarray(np.clip(np.asarray(img, np.float32) + grain, 0, 255).astype(np.uint8))
+                pixels = np.clip(np.asarray(img, np.float32) + grain, 0, 255)
+                if name == "colour_scan.jpg":  # A faded print: no real black left anywhere.
+                    pixels = 105 + pixels * 0.55
+                img = Image.fromarray(pixels.astype(np.uint8))
             img.save(folder / name, "PNG" if name.endswith(".png") else "JPEG")
             cols = {"filename": name, "filepath": to_db_path(folder / name), "file_size": 1, "mime_type": "image/jpeg",
                     "iso": exposure[0], "aperture": exposure[1], "shutter_speed": exposure[2], **extra}
@@ -149,7 +170,8 @@ async def test_automatic_rows_touch_only_scans_and_fold_faces_into_the_colour_jo
     # A8: a drawing and a document are improved too, but always keep their original.
     assert (ids["drawing.png"], "colour", '{"faces": true, "keep_both": true, "style": "natural"}', "auto") in jobs
     assert (ids["grey_doc.jpg"], "colour", '{"faces": true, "keep_both": true, "style": "natural"}', "auto") in jobs
-    # Never: the phone's own black-and-white photo, the vault photo.
+    # Never: the phone's own black-and-white photo, the vault photo, and (T37) a colour photo
+    # without camera data whose colours aren't faded (WhatsApp strips that data).
     assert {j[0] for j in jobs} == {ids["grey_scan.jpg"], ids["colour_scan.jpg"], ids["drawing.png"], ids["grey_doc.jpg"]}
     # Every photo the rules looked at is recorded (8K waits for it), whatever they decided.
     async with db_connection() as conn:
@@ -186,6 +208,80 @@ async def test_automatic_jobs_go_after_what_the_user_asked_for(library, monkeypa
     assert seen == ["fade"]
     for job_id in (auto_job, manual_job):
         await restore_queue.cancel(job_id)
+
+
+async def test_automatic_jobs_queued_by_an_older_version_are_checked_again(library, monkeypatch):
+    """T38: an older version queued "Fix faded colours" for WhatsApp photos (no camera data).
+    Just before it runs, such a job is cancelled; a real faded print is still fixed."""
+    ids = library["ids"]
+    (phone_job,) = await restore_queue.enqueue([ids["IMG-20150830-WA0001.jpg"]], "fade", {"faces": False}, origin="auto")
+    (scan_job,) = await restore_queue.enqueue([ids["colour_scan.jpg"]], "fade", {"faces": False}, origin="auto")
+    seen = []
+    monkeypatch.setitem(restore_queue.PROCESSORS, "fade", restore_queue.Processor(models=(), run=lambda data, *a: seen.append(len(data)) or b""))
+
+    async def no(*_args, **_kwargs):
+        return False
+
+    # The result stays waiting (no copy is made); cancelling it at the end removes its staged file.
+    monkeypatch.setattr(restore_queue, "keep_result", no)
+    monkeypatch.setattr(restore_queue, "_holding_auto_jobs", no)
+    monkeypatch.setattr(restore_queue, "_plain_photos_first", no)
+    monkeypatch.setitem(restore_queue.state, "paused", False)
+    assert await restore_queue.process_next_job()  # The phone photo's job (queued first): cancelled.
+    assert seen == []
+    assert await restore_queue.process_next_job()  # The faded print: runs.
+    assert len(seen) == 1
+    async with db_connection() as conn:
+        async with conn.execute("SELECT status, error_message FROM restore_jobs WHERE id = ?;", (phone_job,)) as cur:
+            assert tuple(await cur.fetchone()) == ("cancelled", "not_an_old_print")
+    await restore_queue.cancel(scan_job)
+
+
+async def test_originals_replaced_by_mistake_come_back_once(library):
+    """T39: with "Keep original" off, an older version replaced phone photos and trashed the
+    originals. They come back (waiting on What to keep); a real faded print stays replaced, and
+    so does an original the user trashed later with "Keep improved"."""
+    ids = library["ids"]
+    phone, scan, chosen = ids["IMG-20150830-WA0001.jpg"], ids["colour_scan.jpg"], ids["IMG-20150830-WA0002.jpg"]
+    copies = {}
+    async with db_connection() as conn:
+        await conn.execute("DELETE FROM app_settings WHERE key = ?;", (old_photo_rules.MISTAKEN_ORIGINALS_KEY,))
+        for original, trashed in ((phone, "2026-11-25 10:00:00"), (scan, "2026-11-25 10:00:00"), (chosen, "2026-11-25 18:30:00")):
+            async with conn.execute("SELECT filename, filepath FROM photos WHERE id = ?;", (original,)) as cur:
+                name, path = await cur.fetchone()
+            cur = await conn.execute(
+                "INSERT INTO photos (filename, filepath, file_size, mime_type, derived_from_id, ai_kind) VALUES (?, ?, 1, 'image/jpeg', ?, 'fade');",
+                (f"improved_{name}", f"{path}.improved.avif", original),
+            )
+            copies[original] = cur.lastrowid
+            await conn.execute(
+                "INSERT INTO restore_jobs (photo_id, kind, params, origin, status, result_photo_id, finished_at) VALUES (?, 'fade', '{}', 'auto', 'done', ?, '2026-11-25 10:00:00');",
+                (original, copies[original]),
+            )
+            await conn.execute("UPDATE photos SET trashed_at = ? WHERE id = ?;", (trashed, original))
+        await conn.commit()
+    try:
+        assert await old_photo_rules.bring_back_mistaken_originals() == 1
+        async with db_connection() as conn:
+            async with conn.execute(
+                f"SELECT id, trashed_at IS NULL FROM photos WHERE id IN ({phone}, {scan}, {chosen});"
+            ) as cur:
+                back = dict(await cur.fetchall())
+            async with conn.execute(f"SELECT choice_pending FROM photos WHERE id = {copies[phone]};") as cur:
+                pending = (await cur.fetchone())[0]
+        assert back == {phone: 1, scan: 0, chosen: 0}
+        assert pending == 1  # The pair waits on What to keep.
+        async with db_connection() as conn:  # Once per library: a later Trash is the user's own.
+            await conn.execute(f"UPDATE photos SET trashed_at = CURRENT_TIMESTAMP WHERE id = {phone};")
+            await conn.commit()
+        assert await old_photo_rules.bring_back_mistaken_originals() == 0
+    finally:
+        async with db_connection() as conn:
+            marks = ",".join(str(c) for c in copies.values())
+            await conn.execute(f"DELETE FROM restore_jobs WHERE result_photo_id IN ({marks});")
+            await conn.execute(f"DELETE FROM photos WHERE id IN ({marks});")
+            await conn.execute("DELETE FROM app_settings WHERE key = ?;", (old_photo_rules.MISTAKEN_ORIGINALS_KEY,))
+            await conn.commit()
 
 
 async def test_an_import_hands_its_new_photos_to_the_after_import_process(monkeypatch):

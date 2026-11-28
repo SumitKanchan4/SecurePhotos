@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo look comparison</title>
+<style>
+  :root {
+    --bg: #111214; --panel: #1b1c1f; --line: #2c2e33; --text: #ececec; --muted: #9a9ca3;
+    --accent: #c6f432; --accent-ink: #111214;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+    padding: 5px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: #4a4d55; }
+  button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  main { flex: 1; min-height: 0; display: grid; gap: 8px; padding: 8px; }
+  main.grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  main.single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  .panel { position: relative; min-height: 0; background: #000; border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--line); cursor: grab; touch-action: none; }
+  .panel.dragging { cursor: grabbing; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .label { position: absolute; left: 8px; top: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 4px 10px;
+    align-items: baseline; pointer-events: none; }
+  .tag { background: rgba(17,18,20,.82); border-radius: 8px; padding: 4px 9px; backdrop-filter: blur(6px); }
+  .tag b { color: var(--accent); margin-right: 6px; }
+  .stats { color: #cfd0d4; font-size: 12.5px; }
+  footer { padding: 6px 16px 10px; color: var(--muted); font-size: 12.5px; }
+  @media (max-width: 700px) { main.grid { grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>How should imported photos look?</h1>
+  <div class="group" id="photos" role="group" aria-label="Photo"></div>
+  <div class="group" role="group" aria-label="Layout">
+    <button id="gridBtn" aria-pressed="true">Four at once</button>
+    <button id="singleBtn" aria-pressed="false">One at a time</button>
+  </div>
+  <div class="group" id="flip" role="group" aria-label="Variant" hidden></div>
+  <div class="group">
+    <button id="fitBtn">Fit</button>
+    <button id="blindBtn" aria-pressed="false">Hide names</button>
+    <span class="hint" id="zoomText">Fit</span>
+  </div>
+</header>
+<main id="main" class="grid"></main>
+<footer id="foot">Wheel: zoom towards the mouse · drag: move all four together · double-click: zoom in/out · ← →: photo · 1–4: variant (one at a time)</footer>
+
+<script src="data.js"></script>
+<script>
+const NAMES = {
+  A: "Original, as the viewer shows it today",
+  B: "Today's library photo (4K, resize + sharpen)",
+  C: "Cleaned at its own size, sharpened for the screen",
+  D: "AI-enlarged (Real-ESRGAN, 4K)",
+};
+const KEYS = ["A", "B", "C", "D"];
+const state = { photo: 0, z: 1, cx: 0.5, cy: 0.5, single: false, shown: "A", blind: false, order: KEYS.slice() };
+const images = {};   // "photo|variant" -> HTMLImageElement
+const panels = [];   // { key, el, canvas, label }
+
+function load(p, k) {
+  const id = p + "|" + k;
+  if (!images[id]) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = PHOTOS[p].variants[k].file;
+    img.onload = () => draw();
+    images[id] = img;
+  }
+  return images[id];
+}
+
+function kb(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.round(n / 1024) + " KB"; }
+
+function shuffle(a) { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+
+function buildPanels() {
+  const main = document.getElementById("main");
+  main.innerHTML = "";
+  panels.length = 0;
+  const keys = state.single ? [state.shown] : state.order;
+  keys.forEach((key, slot) => {
+    const el = document.createElement("div");
+    el.className = "panel";
+    const canvas = document.createElement("canvas");
+    const label = document.createElement("div");
+    label.className = "label";
+    el.append(canvas, label);
+    main.append(el);
+    panels.push({ key, el, canvas, label, slot });
+    attach(el);
+  });
+  labels();
+  draw();
+}
+
+function labels() {
+  const p = PHOTOS[state.photo];
+  const base = p.variants.A.bytes;
+  for (const panel of panels) {
+    const v = p.variants[panel.key];
+    const name = state.blind ? `<b>${"WXYZ"[state.order.indexOf(panel.key)]}</b>` : `<b>${panel.key}</b>${NAMES[panel.key]}`;
+    const stats = state.blind ? "" :
+      `<span class="tag stats">${v.w}×${v.h} · ${kb(v.bytes)} (${(v.bytes / base).toFixed(1)}× the original) · ${v.seconds ? v.seconds + " s on this CPU" : "nothing to do"}</span>`;
+    panel.label.innerHTML = `<span class="tag">${name}</span>${stats}`;
+  }
+  document.getElementById("foot").textContent =
+    `${p.name} · ${p.variants.A.w}×${p.variants.A.h}` +
+    " · Wheel: zoom towards the mouse · drag: move together · double-click: zoom · ← →: photo · 1–4: variant (one at a time)";
+}
+
+// Geometry: the photo's fitted size in a panel (CSS px), then zoom and centre (0..1 of the photo).
+function geometry(panel) {
+  const p = PHOTOS[state.photo].variants.A;
+  const w = panel.el.clientWidth, h = panel.el.clientHeight;
+  const fit = Math.min(w / p.w, h / p.h);
+  const pw = p.w * fit * state.z, ph = p.h * fit * state.z;
+  return { w, h, pw, ph, x: w / 2 - state.cx * pw, y: h / 2 - state.cy * ph, fit };
+}
+
+function clampCentre() {
+  // Never leave empty space beyond the photo's edges when zoomed in.
+  const panel = panels[0];
+  if (!panel) return;
+  const g = geometry(panel);
+  const hx = g.w / 2 / g.pw, hy = g.h / 2 / g.ph;
+  state.cx = g.pw <= g.w ? 0.5 : Math.min(1 - hx, Math.max(hx, state.cx));
+  state.cy = g.ph <= g.h ? 0.5 : Math.min(1 - hy, Math.max(hy, state.cy));
+}
+
+let pending = false;
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; panels.forEach(render); zoomText(); });
+}
+
+function render(panel) {
+  const dpr = window.devicePixelRatio || 1;
+  const c = panel.canvas, g = geometry(panel);
+  const cw = Math.max(1, Math.round(g.w * dpr)), ch = Math.max(1, Math.round(g.h * dpr));
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+  const ctx = c.getContext("2d", { willReadFrequently: panel.key === "C" });
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cw, ch);
+  const img = load(state.photo, panel.key);
+  if (!img.complete || !img.naturalWidth) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const dx = g.x * dpr, dy = g.y * dpr, dw = g.pw * dpr, dh = g.ph * dpr;
+  ctx.drawImage(img, dx, dy, dw, dh);
+  const scale = dw / img.naturalWidth;
+  if (panel.key === "C" && scale > 1.05) sharpen(ctx, cw, ch, img, dx, dy, dw, dh, scale);
+}
+
+// C's display-time sharpening: an unsharp mask sized to how much the photo is being enlarged.
+const blurCanvas = document.createElement("canvas");
+function sharpen(ctx, cw, ch, img, dx, dy, dw, dh, scale) {
+  const radius = Math.min(3, 0.45 * scale), amount = 0.55, threshold = 2;
+  blurCanvas.width = cw; blurCanvas.height = ch;
+  const b = blurCanvas.getContext("2d", { willReadFrequently: true });
+  b.filter = `blur(${radius}px)`;
+  b.imageSmoothingQuality = "high";
+  b.drawImage(img, dx, dy, dw, dh);
+  b.filter = "none";
+  const sharp = ctx.getImageData(0, 0, cw, ch), soft = b.getImageData(0, 0, cw, ch);
+  const s = sharp.data, f = soft.data;
+  for (let i = 0; i < s.length; i += 4) {
+    for (let k = 0; k < 3; k++) {
+      const d = s[i + k] - f[i + k];
+      if (d > threshold || d < -threshold) s[i + k] = Math.max(0, Math.min(255, s[i + k] + amount * d));
+    }
+  }
+  ctx.putImageData(sharp, 0, 0);
+}
+
+function zoomText() {
+  const panel = panels[0];
+  if (!panel) return;
+  const g = geometry(panel);
+  const real = (g.pw * (window.devicePixelRatio || 1)) / PHOTOS[state.photo].variants.A.w;
+  document.getElementById("zoomText").textContent =
+    state.z <= 1.001 ? "Fit" : `${Math.round(real * 100)}% of the original's pixels`;
+}
+
+function zoomAt(panel, clientX, clientY, factor) {
+  const r = panel.el.getBoundingClientRect(), g = geometry(panel);
+  const px = (clientX - r.left - g.x) / g.pw, py = (clientY - r.top - g.y) / g.ph;   // Point under the mouse.
+  const z = Math.min(12, Math.max(1, state.z * factor));
+  if (z === state.z) return;
+  state.z = z;
+  const g2 = geometry(panel);
+  // Keep that point under the mouse.
+  state.cx = px - (clientX - r.left - g2.w / 2) / g2.pw;
+  state.cy = py - (clientY - r.top - g2.h / 2) / g2.ph;
+  clampCentre();
+  draw();
+}
+
+function attach(el) {
+  const panel = () => panels.find((p) => p.el === el);
+  el.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(panel(), e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
+  el.addEventListener("dblclick", (e) => {
+    if (state.z > 1.001) { state.z = 1; state.cx = state.cy = 0.5; draw(); }
+    else zoomAt(panel(), e.clientX, e.clientY, 3);
+  });
+  let start = null;
+  el.addEventListener("pointerdown", (e) => { start = { x: e.clientX, y: e.clientY, cx: state.cx, cy: state.cy }; el.setPointerCapture(e.pointerId); el.classList.add("dragging"); });
+  el.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    const g = geometry(panel());
+    state.cx = start.cx - (e.clientX - start.x) / g.pw;
+    state.cy = start.cy - (e.clientY - start.y) / g.ph;
+    clampCentre();
+    draw();
+  });
+  const end = () => { start = null; el.classList.remove("dragging"); };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+}
+
+function setPhoto(i) {
+  state.photo = (i + PHOTOS.length) % PHOTOS.length;
+  state.z = 1; state.cx = state.cy = 0.5;
+  if (state.blind) state.order = shuffle(KEYS);
+  document.querySelectorAll("#photos button").forEach((b, j) => b.setAttribute("aria-pressed", String(j === state.photo)));
+  KEYS.forEach((k) => load(state.photo, k));
+  buildPanels();
+}
+
+function setLayout(single) {
+  state.single = single;
+  document.getElementById("gridBtn").setAttribute("aria-pressed", String(!single));
+  document.getElementById("singleBtn").setAttribute("aria-pressed", String(single));
+  document.getElementById("main").className = single ? "single" : "grid";
+  document.getElementById("flip").hidden = !single;
+  buildPanels();
+}
+
+function show(key) {
+  state.shown = key;
+  document.querySelectorAll("#flip button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.key === key)));
+  if (state.single) buildPanels();
+}
+
+// Controls
+PHOTOS.forEach((p, i) => {
+  const b = document.createElement("button");
+  b.textContent = String(i + 1);
+  b.title = p.name;
+  b.onclick = () => setPhoto(i);
+  document.getElementById("photos").append(b);
+});
+state.order.forEach((k, i) => {
+  const b = document.createElement("button");
+  b.dataset.key = k;
+  b.textContent = `${i + 1}`;
+  b.onclick = () => show(k);
+  document.getElementById("flip").append(b);
+});
+document.getElementById("gridBtn").onclick = () => setLayout(false);
+document.getElementById("singleBtn").onclick = () => setLayout(true);
+document.getElementById("fitBtn").onclick = () => { state.z = 1; state.cx = state.cy = 0.5; draw(); };
+document.getElementById("blindBtn").onclick = (e) => {
+  state.blind = !state.blind;
+  e.currentTarget.setAttribute("aria-pressed", String(state.blind));
+  e.currentTarget.textContent = state.blind ? "Show names" : "Hide names";
+  state.order = state.blind ? shuffle(KEYS) : KEYS.slice();
+  // Flip buttons follow the panel order, so 1–4 never give the answer away.
+  document.querySelectorAll("#flip button").forEach((b, i) => { b.dataset.key = state.order[i]; });
+  show(state.order[0]);
+  buildPanels();
+};
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") setPhoto(state.photo + 1);
+  else if (e.key === "ArrowLeft") setPhoto(state.photo - 1);
+  else if (["1", "2", "3", "4"].includes(e.key)) { show(state.order[+e.key - 1]); if (!state.single) setLayout(true); }
+  else if (e.key === "0") { state.z = 1; state.cx = state.cy = 0.5; draw(); }
+});
+window.addEventListener("resize", () => { clampCentre(); draw(); });
+setPhoto(0);
+</script>
+</body>
+</html>
