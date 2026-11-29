@@ -278,6 +278,28 @@ export interface WorthJob {
 
 type JobCount = { count: number; bytes: number } | null | undefined;
 
+/** T40: Optimize photos, from /api/photo-size/optimize. */
+export interface OptimizeSummary {
+  /** Photos bigger than the size they were imported at (enlarged by an older version). */
+  count: number;
+  /** Their size now, and about what optimizing frees. */
+  bytes: number;
+  frees_bytes: number;
+  running: boolean;
+  done: number;
+  total: number;
+  freed_bytes: number;
+}
+
+/** The card's line, in plain words. */
+export function optimizeLine(s: OptimizeSummary | null | undefined): string {
+  if (s === undefined) return "Checking…";
+  if (!s) return "Couldn't check right now";
+  if (s.running) return `Optimizing… ${s.done.toLocaleString()} of ${s.total.toLocaleString()}`;
+  if (s.count > 0) return `${plural(s.count, "photo")} bigger than ${s.count === 1 ? "it needs" : "they need"} to be`;
+  return "Your photos are at their own size";
+}
+
 /** Worth doing (owner, 2026-11-22): the same four cards in the same place every time, each saying
  *  what it frees or that all is good. ``undefined`` means still checking. */
 export function worthDoing(input: { duplicates?: JobCount; videos?: JobCount | "off"; keep?: JobCount; trash?: JobCount }): WorthJob[] {

@@ -82,7 +82,11 @@ CREATE TABLE IF NOT EXISTS photos (
     edited_at DATETIME,             -- H10: when the improved copy was made
     choice_pending INTEGER NOT NULL DEFAULT 0, -- A8: kept automatically; the user hasn't chosen improved / original / both
     document_source TEXT,           -- A8: 'scan' when "Find in photos" marked it a document (re-checked); NULL = the user
-    restore_checked INTEGER NOT NULL DEFAULT 0 -- After-import P2: the old-photo rules have looked at it (8K waits for this)
+    restore_checked INTEGER NOT NULL DEFAULT 0, -- After-import P2: the old-photo rules have looked at it (8K waits for this)
+    size_choice TEXT,               -- T40: 'auto' | '2k' | '4k' | '8k' chosen for this photo alone; NULL = Settings' Photo size
+    both_kept INTEGER NOT NULL DEFAULT 0, -- T46: on a copy: the user chose Keep both, so its original is a tile of its own
+    size_queued TEXT,               -- T47: '2k' | '4k' | '8k' chosen for this photo, waiting to be enlarged with AI
+    size_ai INTEGER NOT NULL DEFAULT 0 -- T47: its size was made with the AI enlarger
 );
 
 -- ── 2. Albums Table ──────────────────────────────────────────────────────────
@@ -862,6 +866,18 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
             await conn.execute("ALTER TABLE photos ADD COLUMN restore_checked INTEGER NOT NULL DEFAULT 0;")
             await conn.execute("UPDATE photos SET restore_checked = 1;")
 
+        # T40: a size chosen for one photo (Own size / 2K / 4K / 8K in its details); Optimize
+        # leaves such a photo alone.
+        if "size_choice" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_choice TEXT;")
+        # T47: a size waiting in the AI enlarging queue (kept across restarts), and whether the
+        # photo's size was made with the AI enlarger (none was before: it ran only on a graphics
+        # card with a switch that was off).
+        if "size_queued" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_queued TEXT;")
+        if "size_ai" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_ai INTEGER NOT NULL DEFAULT 0;")
+
         # Owner feedback 2026-11-18: the grid shows each video's length. NULL = not measured yet
         # (filled once in the background); 0 = unknown.
         if "duration_seconds" not in existing_photo_cols:
@@ -878,6 +894,17 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
                            WHERE id IN (SELECT result_photo_id FROM restore_jobs
                                         WHERE origin = 'auto' AND status = 'done' AND result_photo_id IS NOT NULL);"""
                     )
+
+        # T46 (owner, 2026-11-29): "Keep both" shows both photos in the library. Copies already
+        # decided (not waiting for a choice) whose original is still in the library were kept
+        # both by the user: marked once, when the column is added (after choice_pending above).
+        if "both_kept" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN both_kept INTEGER NOT NULL DEFAULT 0;")
+            await conn.execute(
+                """UPDATE photos SET both_kept = 1
+                   WHERE derived_from_id IS NOT NULL AND choice_pending = 0 AND trashed_at IS NULL
+                     AND EXISTS (SELECT 1 FROM photos o WHERE o.id = photos.derived_from_id AND o.trashed_at IS NULL);"""
+            )
 
         # H10 / A5: details of a result waiting for a decision (faces sharpened, for per-face on/off).
         async with conn.execute("PRAGMA table_info(restore_jobs);") as cursor:

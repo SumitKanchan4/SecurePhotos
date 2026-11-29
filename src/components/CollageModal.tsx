@@ -8,9 +8,11 @@ import {
   CheckCircle2,
   AlertCircle,
   Layers,
-  Calendar
+  Calendar,
+  Eye
 } from "lucide-react";
 import { apiFetch, getApiUrl } from "../services/api";
+import { CollagePreview } from "./CollagePreview";
 
 interface CollageModalProps {
   isOpen: boolean;
@@ -31,6 +33,8 @@ export const CollageModal: React.FC<CollageModalProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  // The collage full screen before it is made and saved (owner, 2026-11-29).
+  const [showPreview, setShowPreview] = useState(false);
 
   if (!isOpen) return null;
 
@@ -389,6 +393,27 @@ export const CollageModal: React.FC<CollageModalProps> = ({
             Cancel
           </button>
           <button
+            onClick={() => setShowPreview(true)}
+            disabled={!isValidCount || isExporting}
+            className="clickable"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "7px 14px",
+              borderRadius: "var(--radius-sm)",
+              backgroundColor: "transparent",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--text-secondary)",
+              fontSize: "12px",
+              cursor: isValidCount ? "pointer" : "not-allowed",
+              opacity: isValidCount ? 1 : 0.6,
+            }}
+          >
+            <Eye size={14} />
+            Preview
+          </button>
+          <button
             onClick={handleRenderCollage}
             disabled={!isValidCount || isExporting}
             className="clickable"
@@ -421,6 +446,17 @@ export const CollageModal: React.FC<CollageModalProps> = ({
           </button>
         </div>
       </div>
+      {showPreview && (
+        <CollagePreview
+          title={title.trim() || "Collage"}
+          photoIds={selectedPhotoIds}
+          layout={layout}
+          saving={isExporting && !successMessage}
+          saved={Boolean(successMessage)}
+          onSave={handleRenderCollage}
+          onClose={() => setShowPreview(false)}
+        />
+      )}
     </div>
   );
 };

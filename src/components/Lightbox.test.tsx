@@ -57,6 +57,87 @@ beforeEach(() => {
   useAppStore.setState({ apiBaseUrl: "http://127.0.0.1:50123", apiToken: "t", selectedPhotoIds: new Set<number>(), searchQuery: "", pendingOpen: null });
 });
 
+describe("one photo's size (T40)", () => {
+  it("brings an enlarged photo back to its own size from the details, and shows the new file", async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ width: 720, height: 540, file_size: 58000, changed: true }));
+        }
+        if (url.includes("/context")) {
+          return new Response(
+            JSON.stringify({ people: [], albums: [], imported_at: null, copied_into_library: true, width: 3840, height: 2880, original_width: 720, original_height: 540, size_choice: null }),
+          );
+        }
+        return new Response("{}");
+      }),
+    );
+    const onLibraryChanged = vi.fn();
+    render(<Lightbox photos={[{ ...photo(1), width: 3840, height: 2880 }]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} onLibraryChanged={onLibraryChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    const sizes = await screen.findByRole("group", { name: "Photo size" });
+    expect(within(sizes).getByRole("button", { name: "4K" })).toHaveAttribute("aria-pressed", "true");
+    // Enlarged by an older version without AI (T47): it says so, and how to redo it with AI.
+    expect(screen.getByText("Enlarged to 4K without AI. Choose 4K again to enlarge it with AI.")).toBeInTheDocument();
+    fireEvent.click(within(sizes).getByRole("button", { name: "Own size" }));
+    await vi.waitFor(() => expect(onLibraryChanged).toHaveBeenCalled());
+    expect(posts).toEqual([{ url: "http://127.0.0.1:50123/api/photo-size/1", body: { size: "auto" } }]);
+    expect(within(sizes).getByRole("button", { name: "Own size" })).toHaveAttribute("aria-pressed", "true");
+    // A new address, so the browser doesn't show its cached copy of the old file.
+    const shown = screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
+    expect(shown.getAttribute("src")).toContain("/api/photos/1/preview?rev=1");
+    vi.unstubAllGlobals();
+  });
+
+  it("T47: enlarging a small photo with AI goes to the queue, says so, and shows the photo when it is made", async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ queued: true, waiting: 2, width: 960, height: 1280, file_size: 70000, changed: false }));
+        }
+        if (url.includes("/context")) {
+          return new Response(
+            JSON.stringify({ people: [], albums: [], imported_at: null, copied_into_library: true, width: 960, height: 1280, original_width: 960, original_height: 1280, size_choice: null }),
+          );
+        }
+        return new Response("{}");
+      }),
+    );
+    const small = { ...photo(1), width: 960, height: 1280 };
+    const onLibraryChanged = vi.fn();
+    const { rerender } = render(<Lightbox photos={[small]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} onLibraryChanged={onLibraryChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    const sizes = await screen.findByRole("group", { name: "Photo size" });
+    fireEvent.click(within(sizes).getByRole("button", { name: "8K" }));
+    await screen.findByText("In the queue: being enlarged to 8K with AI. Check back later.");
+    expect(posts).toEqual([{ size: "8k" }]);
+    expect(useAppStore.getState().toast?.message).toBe(
+      "Added to the queue: this photo is being enlarged to 8K with AI after 1 other photo. Check back later; Activity shows how it's going.",
+    );
+    expect(within(sizes).getByLabelText("In the queue")).toBeInTheDocument();
+    expect(within(sizes).getByRole("button", { name: "Own size" })).toHaveAttribute("aria-pressed", "true");  // Not made yet.
+    expect(onLibraryChanged).not.toHaveBeenCalled();
+    // Pressing 8K again while it waits does nothing.
+    fireEvent.click(within(sizes).getByRole("button", { name: /8K/ }));
+    expect(posts).toHaveLength(1);
+
+    // The queue made it (App passes what the progress poll reports).
+    const made = [{ n: 1, photo_id: 1, size: "8k", width: 5760, height: 7680, ai: true }];
+    rerender(<Lightbox photos={[small]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} onLibraryChanged={onLibraryChanged} enlargeFinished={made} />);
+    await screen.findByText("Enlarged to 8K with AI: cleaner edges, but no detail the photo never had.");
+    expect(within(sizes).getByRole("button", { name: "8K" })).toHaveAttribute("aria-pressed", "true");
+    const shown = screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
+    expect(shown.getAttribute("src")).toContain("/api/photos/1/preview?rev=1");
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("Lightbox loading (A8: smooth)", () => {
   it("shows the thumbnail at once, then the screen-sized preview; the full photo only when zoomed in", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
@@ -88,18 +169,42 @@ describe("Lightbox loading (A8: smooth)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("has visible zoom buttons (owner feedback 2026-11-18)", () => {
+  it("has visible zoom buttons (owner feedback 2026-11-18) that work like Windows Photos (T44)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
     render(<Lightbox photos={[photo(1), photo(2)]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} />);
     const zoom = screen.getByRole("group", { name: "Zoom" });
+    const label = () => within(zoom).getAllByRole("button")[1].textContent;
+    expect(label()).toBe("Fit");
     expect(within(zoom).getByRole("button", { name: "Zoom out" })).toBeDisabled();
     fireEvent.click(within(zoom).getByRole("button", { name: "Zoom in" }));
-    expect(within(zoom).getByText("150%")).toBeInTheDocument();
+    const zoomedOnce = label();
+    expect(zoomedOnce).toMatch(/^\d+%$/); // The percentage of the photo's real pixels.
     fireEvent.click(within(zoom).getByRole("button", { name: "Zoom in" }));
     fireEvent.click(within(zoom).getByRole("button", { name: "Zoom out" }));
-    expect(within(zoom).getByText("150%")).toBeInTheDocument();
+    expect(label()).toBe(zoomedOnce);
     fireEvent.click(within(zoom).getByRole("button", { name: "Fit to screen" }));
-    expect(within(zoom).getByText("Fit")).toBeInTheDocument();
+    expect(label()).toBe("Fit");
+    // From Fit, the middle button shows the photo at its real pixels: 100%, filling the viewer.
+    fireEvent.click(within(zoom).getByRole("button", { name: "Zoom to actual size" }));
+    expect(label()).toBe("100%");
+    const shown = screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
+    expect(shown).toHaveStyle({ width: "4000px", height: "3000px" });
+    expect(parseFloat(shown.style.left)).toBeLessThanOrEqual(0); // Bigger than the viewer: no empty space at the edges.
+    vi.unstubAllGlobals();
+  });
+
+  it("zooms with the wheel towards the mouse and pans only as far as the photo's edges (T44)", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    render(<Lightbox photos={[photo(1)]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} />);
+    const shown = () => screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
+    const fitWidth = parseFloat(shown().style.width);
+    for (let i = 0; i < 6; i++) fireEvent.wheel(shown(), { deltaY: -100, clientX: 100, clientY: 100 });
+    expect(parseFloat(shown().style.width)).toBeGreaterThan(fitWidth * 3);
+    // Drag far to the right: the photo's left edge stops at the viewer's left edge.
+    fireEvent.mouseDown(shown(), { clientX: 500, clientY: 300 });
+    fireEvent.mouseMove(window, { clientX: 50000, clientY: 300 });
+    fireEvent.mouseUp(window);
+    expect(parseFloat(shown().style.left)).toBeCloseTo(0);
     vi.unstubAllGlobals();
   });
 });
@@ -177,7 +282,7 @@ describe("Lightbox layout (redesign R3)", () => {
     const { onToggleFavorite } = renderViewer();
     const bar = screen.getByRole("banner");
     const order = Array.from(bar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"));
-    expect(order).toEqual(["Back", "Zoom out", "Zoom to 200%", "Zoom in", "Add to favourites", "Download", "Show details", "Move to Trash", "Move to Vault"]);
+    expect(order).toEqual(["Back", "Zoom out", "Zoom to actual size", "Zoom in", "Add to favourites", "Download", "Show details", "Move to Trash", "Move to Vault"]);
     fireEvent.click(screen.getByRole("button", { name: "Add to favourites" }));
     expect(onToggleFavorite).toHaveBeenCalledWith(7);
     expect(screen.getByRole("button", { name: "Remove from favourites" })).toHaveAttribute("aria-pressed", "true");

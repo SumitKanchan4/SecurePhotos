@@ -52,7 +52,7 @@ def test_avif_keeps_camera_details_and_is_upright(work_dir):
     assert src.read_bytes() == src_bytes  # Source untouched; the caller deletes it later.
     with Image.open(result.path) as out:
         assert out.format == "AVIF"
-        assert out.size == (5760, 7680)  # Upright: portrait, at the default 8K size.
+        assert out.size == (3000, 4000)  # Upright: portrait, at its own size (Auto, T40).
         exif = out.getexif()
         assert exif.get(0x010F) == "TestCam"  # Make
         # Orientation is "normal" (Pillow's AVIF writer drops a normal tag), so viewers don't rotate again.
@@ -64,26 +64,22 @@ def test_avif_keeps_camera_details_and_is_upright(work_dir):
         assert r > 200 and b < 100
 
 
-def test_auto_gives_full_size_photos_8k_and_smaller_ones_4k(work_dir):
-    """T26 (owner, 2026-11-21): Auto, the default. A WhatsApp-sized photo (1600x1200, 1.9 MP) gets
-    4K, not 8K; a phone original (4000x3000, 12 MP) and a scan (3500x2333, 8.2 MP) get 8K."""
+def test_auto_keeps_every_photo_at_its_own_size(work_dir):
+    """T40 (owner, 2026-11-29): Auto, the default, never enlarges: a WhatsApp-sized photo, a phone
+    original and a scan all keep their own size (before, 4K or 8K)."""
     from engine.services.enhancement_service import photo_size_to_long_edge
 
-    for name, size, expected in (
-        ("whatsapp", (1600, 1200), (3840, 2880)),
-        ("phone", (4000, 3000), (7680, 5760)),
-        ("scan", (3500, 2333), (7680, 5119)),
-    ):
+    for name, size in (("whatsapp", (1600, 1200)), ("phone", (4000, 3000)), ("scan", (3500, 2333))):
         src = work_dir / f"auto_{name}.jpg"
         _jpeg_with_exif(src, size)
         result = enhance_to_avif(src, 80, photo_size_to_long_edge("auto"))
-        assert (result.width, result.height) == expected, name
+        assert (result.width, result.height) == size, name
 
 
-@pytest.mark.parametrize("size,expected", [("2k", (2560, 1920)), ("4k", (3840, 2880)), ("8k", (7680, 5760)), ("auto", (7680, 5760)), ("nonsense", (7680, 5760))])
+@pytest.mark.parametrize("size,expected", [("2k", (2560, 1920)), ("4k", (3840, 2880)), ("8k", (7680, 5760)), ("auto", (4000, 3000)), ("nonsense", (4000, 3000))])
 def test_photo_size_setting_is_the_size_photos_get(work_dir, size, expected):
     """Owner, 2026-11-19: Settings → Photo size (2K, 4K, 8K). A phone-sized photo (4000 px) is
-    enlarged to 8K (before, 3840 px and up were only sharpened) or reduced to 2K / 4K."""
+    enlarged to 8K or reduced to 2K / 4K; Auto (and an unknown value) keeps its own size (T40)."""
     from engine.services.enhancement_service import photo_size_to_long_edge
 
     src = work_dir / f"phone_{size}.jpg"
@@ -115,7 +111,8 @@ def test_an_improved_copys_ai_label_survives_8k(work_dir):
 
 async def test_8k_waits_for_the_earlier_after_import_steps(work_dir, monkeypatch):
     """P2: a photo is enhanced only once its text is read, its faces found, the old-photo rules
-    have looked at it and no old-photo job is open for it; improved copies go first."""
+    have looked at it and no old-photo job the user asked for is open for it; plain photos first.
+    T40: an automatic job waits for this step instead (clean first, then fix)."""
     monkeypatch.setattr(photos, "_running_on_battery", lambda: False)
     conn = await get_db_connection()
     ids = {}
@@ -127,19 +124,22 @@ async def test_8k_waits_for_the_earlier_after_import_steps(work_dir, monkeypatch
             ("faces_waiting.jpg", {"faces_scanned": 0}),
             ("document.jpg", {"faces_scanned": 0, "is_document": 1}),  # No faces on documents (D1).
             ("rules_waiting.jpg", {"restore_checked": 0}),
-            ("job_open.jpg", {}),
+            ("auto_job_open.jpg", {}),
+            ("manual_job_open.jpg", {}),
         ):
             ids[name] = await _insert_photo(conn, work_dir / name, **cols)
         ids["copy.jpg"] = await _insert_photo(conn, work_dir / "copy.jpg", restore_checked=0, derived_from_id=ids["ready.jpg"])
-        await conn.execute(
-            "INSERT INTO restore_jobs (photo_id, kind, status, origin) VALUES (?, 'colour', 'queued', 'auto');", (ids["job_open.jpg"],)
-        )
+        for name, origin in (("auto_job_open.jpg", "auto"), ("manual_job_open.jpg", "manual")):
+            await conn.execute(
+                "INSERT INTO restore_jobs (photo_id, kind, status, origin) VALUES (?, 'colour', 'queued', ?);", (ids[name], origin)
+            )
         await conn.commit()
         picked, skipped = [], set()
         while (row := await photos._next_to_enhance(skipped)) is not None:
             picked.append(row["filename"])
             skipped.add(row["id"])
-        assert picked == ["document.jpg", "copy.jpg", "ready.jpg"]  # Quick wins first: plain photo, then copy, then original.
+        # Quick wins first: plain photos (newest first), then the copy, then its original.
+        assert picked == ["auto_job_open.jpg", "document.jpg", "copy.jpg", "ready.jpg"]
     finally:
         await conn.execute(f"DELETE FROM restore_jobs WHERE photo_id IN ({','.join('?' * len(ids))});", list(ids.values()))
         await conn.execute(f"DELETE FROM photos WHERE id IN ({','.join('?' * len(ids))});", list(ids.values()))
@@ -177,6 +177,28 @@ async def _delete(photo_ids):
 
 
 @pytest.mark.real_optimizer
+async def test_auto_leaves_an_avif_copy_as_it_is(work_dir, monkeypatch):
+    """T40: under Auto an improved copy (AVIF) has nothing to clean or resize: not encoded again."""
+    monkeypatch.setattr(photos, "_running_on_battery", lambda: False)
+    src = work_dir / "copy.avif"
+    Image.new("RGB", (640, 480), (120, 90, 60)).save(src, "AVIF", quality=80)
+    before = src.read_bytes()
+    conn = await get_db_connection()
+    try:
+        photo_id = await _insert_photo(conn, src, mime_type="image/avif")
+        await conn.execute("UPDATE photos SET is_optimized = 1 WHERE id != ?;", (photo_id,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    try:
+        await photos.run_background_optimization()
+        row = await _row(photo_id)
+        assert row["is_optimized"] == 1 and src.read_bytes() == before
+    finally:
+        await _delete([photo_id])
+
+
+@pytest.mark.real_optimizer
 async def test_optimizer_replaces_photo_with_avif(work_dir, monkeypatch):
     """End to end: a relative-path import is found, enhanced, and replaced by an AVIF."""
     monkeypatch.setattr(photos, "_running_on_battery", lambda: False)
@@ -197,7 +219,7 @@ async def test_optimizer_replaces_photo_with_avif(work_dir, monkeypatch):
         assert row["filepath"] == "originals/c1_tests/trip.avif"
         assert row["filename"] == "trip.avif" and row["mime_type"] == "image/avif"
         assert row["is_optimized"] == 1 and row["is_enhanced"] == 1
-        assert (row["width"], row["height"]) == (3840, 2880)  # 1200x900 is small: Auto gives it 4K (T26)
+        assert (row["width"], row["height"]) == (1200, 900)  # Auto keeps its own size (T40).
         assert row["original_file_hash"] == "baseline-hash"  # Kept for duplicate detection.
         assert row["file_hash"] != "abc123"
         assert not src.exists() and (work_dir / "trip.avif").exists()

@@ -112,6 +112,79 @@ export function printLine(photo: Pick<PhotoItem, "width" | "height">): string | 
   return `Print copy at 8K: sharp up to ${cm(photo.width)} × ${cm(photo.height)} cm`;
 }
 
+/** T40: a photo's size choices, in the details panel. */
+export type SizeChoice = "auto" | "2k" | "4k" | "8k";
+export const SIZE_OPTIONS: { key: SizeChoice; label: string; longEdge: number | null }[] = [
+  { key: "auto", label: "Own size", longEdge: null },
+  { key: "2k", label: "2K", longEdge: 2560 },
+  { key: "4k", label: "4K", longEdge: 3840 },
+  { key: "8k", label: "8K", longEdge: 7680 },
+];
+
+interface SizeFacts {
+  width?: number | null;
+  height?: number | null;
+  original_width?: number | null;
+  original_height?: number | null;
+  size_choice?: SizeChoice | null;
+  /** T47: a size waiting in the AI enlarging queue; the size now was made with AI. */
+  size_queued?: SizeChoice | null;
+  size_ai?: boolean;
+}
+
+const longEdge = (w?: number | null, h?: number | null) => Math.max(w || 0, h || 0);
+
+/** The photo's size as one of the choices: what was chosen for it, or what its size shows. */
+export function currentSizeChoice(facts: SizeFacts): SizeChoice | null {
+  if (facts.size_choice) return facts.size_choice;
+  const now = longEdge(facts.width, facts.height);
+  const own = longEdge(facts.original_width, facts.original_height);
+  if (own && Math.abs(now - own) <= 2) return "auto";
+  return SIZE_OPTIONS.find((o) => o.longEdge === now)?.key ?? null;
+}
+
+/** T47: the engine's rule (enhancement_service.enlarges_with_ai): a photo up to 2048 px that
+ *  grows at least 1.5x is enlarged with AI, in a queue. */
+const AI_ENLARGE_MAX_SOURCE = 2048;
+const AI_ENLARGE_MIN_SCALE = 1.5;
+
+export function enlargesWithAi(choice: SizeChoice, facts: SizeFacts): boolean {
+  const own = longEdge(facts.original_width, facts.original_height) || longEdge(facts.width, facts.height);
+  const target = SIZE_OPTIONS.find((o) => o.key === choice)?.longEdge;
+  return Boolean(own && target && own <= AI_ENLARGE_MAX_SOURCE && target >= AI_ENLARGE_MIN_SCALE * own);
+}
+
+/** Whether pressing ``choice`` does something: another size, or the same one made again with AI
+ *  (a photo enlarged before without it), or replacing a size still waiting in the queue. */
+export function sizeCanBeChosen(choice: SizeChoice, now: SizeChoice | null, facts: SizeFacts): boolean {
+  if (facts.size_queued) return choice !== facts.size_queued;
+  if (choice !== now) return true;
+  return enlargesWithAi(choice, facts) && !facts.size_ai;
+}
+
+/** One line under the size buttons, in plain words. */
+export function sizeHint(choice: SizeChoice | null, facts: SizeFacts): string {
+  const queued = SIZE_OPTIONS.find((o) => o.key === facts.size_queued);
+  if (queued) return `In the queue: being enlarged to ${queued.label} with AI. Check back later.`;
+  const own = longEdge(facts.original_width, facts.original_height);
+  const option = SIZE_OPTIONS.find((o) => o.key === choice);
+  if (!option || choice === "auto") return "Its own size, cleaned of compression blur. Clearest for the space it takes.";
+  if (own && option.longEdge && option.longEdge > own) {
+    if (!enlargesWithAi(option.key, facts)) return `Enlarged to ${option.label}: a bigger file, but no extra detail.`;
+    return facts.size_ai
+      ? `Enlarged to ${option.label} with AI: cleaner edges, but no detail the photo never had.`
+      : `Enlarged to ${option.label} without AI. Choose ${option.label} again to enlarge it with AI.`;
+  }
+  return `Reduced to ${option.label}.`;
+}
+
+/** True when ``choice`` would throw away real detail: smaller than the size it was imported at. */
+export function sizeLosesDetail(choice: SizeChoice, facts: SizeFacts): boolean {
+  const own = longEdge(facts.original_width, facts.original_height);
+  const target = SIZE_OPTIONS.find((o) => o.key === choice)?.longEdge;
+  return Boolean(own && target && target < own - 2);
+}
+
 export function coordinatesLine(lat: number, lon: number): string {
   return `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? "E" : "W"}`;
 }

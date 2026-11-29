@@ -676,6 +676,9 @@ html, body, #root {
   justify-content: center;
   position: relative;
 }
+/* T44: the photo is placed in a layer covering the whole stage, so a zoomed photo fills it. */
+.viewer-zoom-layer { position: absolute; inset: 0; overflow: hidden; }
+.viewer-sharpen-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .viewer-nav {
   position: absolute;
   top: 50%;
@@ -957,6 +960,33 @@ html, body, #root {
 }
 .viewer-text-btn:hover { background: var(--glass-pill-hover); }
 .viewer-text-btn:disabled { opacity: 0.6; cursor: default; }
+/* T40: Own size / 2K / 4K / 8K for one photo, as one segmented control. */
+.viewer-size {
+  display: inline-flex;
+  align-self: flex-start;
+  margin-top: 8px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--glass-border);
+}
+.viewer-size-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.viewer-size-btn:hover { background: var(--glass-pill-hover); }
+.viewer-size-btn[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-accent); }
+.viewer-size-btn:disabled { cursor: default; }
+.viewer-size-btn:disabled:not([aria-pressed="true"]) { opacity: 0.6; }
 .viewer-faces { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 .viewer-face {
   display: flex;
@@ -2681,6 +2711,16 @@ html, body, #root {
 .sto-collage-row > img { width: 100%; height: 100%; object-fit: cover; display: block; background: var(--bg-surface-elevated); }
 .sto-collage-foot { display: flex; align-items: center; gap: 8px; }
 .sto-collage-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+/* The mosaic opens the collage full screen (owner, 2026-11-29). */
+button.sto-collage-grid { width: 100%; padding: 0; border: none; background: none; cursor: zoom-in; }
+button.sto-collage-grid:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
+/* A collage full screen before it is saved (CollagePreview). */
+.collage-preview-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.collage-preview-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 16px 16px; overflow: hidden; }
+.collage-preview-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; cursor: zoom-in; }
+.collage-preview-stage.is-actual { overflow: auto; align-items: flex-start; justify-content: flex-start; }
+.collage-preview-stage.is-actual img { max-width: none; max-height: none; cursor: zoom-out; }
+.collage-preview-wait { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: #a3a3a3; font-size: 13px; }
 .sto-collage-text .dash-muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Settings -> Music (round 2, #6). */
 .music-lib { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 18px; border: 1px dashed var(--glass-border-highlight); transition: box-shadow 0.15s ease, border-color 0.15s ease; }
@@ -2970,8 +3010,14 @@ html, body, #root {
 .sto-collages { grid-auto-flow: dense; }
 .sto-collage:first-child { grid-column: span 2; grid-row: span 2; }
 .sto-collage:first-child .sto-collage-grid { flex: 1; }
-.sto-collage:first-child .sto-collage-grid { aspect-ratio: auto; min-height: 240px; }
-@media (max-width: 720px) { .sto-collage:first-child { grid-column: auto; grid-row: auto; } }
+/* Its photos must not set its height (owner, 2026-11-29: tall thumbnails made it very tall, and the
+   small cards beside it stretched to match, their mosaics small at the top). With size
+   containment it fills the two rows the small cards make. */
+.sto-collage:first-child .sto-collage-grid { aspect-ratio: auto; min-height: 240px; contain: size; }
+@media (max-width: 720px) {
+  .sto-collage:first-child { grid-column: auto; grid-row: auto; }
+  .sto-collage:first-child .sto-collage-grid { aspect-ratio: 16 / 9; min-height: 0; contain: none; }
+}
 @media (prefers-reduced-motion: reduce) { .sto-stage-photos img.is-on { animation: none; transform: none; } .sto-stage-photos img { transition: none; } }
 
 
@@ -3131,6 +3177,18 @@ html, body, #root {
 .dash-job-gain.is-good { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
 .dash-job-gain.is-good svg { color: var(--accent-ink); }
 .dash-job-gain.is-quiet { color: var(--text-secondary); }
+/* T40: Optimize photos is a fifth card with its own button, so five fit in a row when wide. */
+@media (min-width: 1380px) { .dash-jobs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1181px) and (max-width: 1379px) { .dash-jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.dash-job.is-card { cursor: default; }
+.dash-job.is-card:hover { border-color: var(--glass-border); }
+.dash-job-info {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
+  border-radius: var(--radius-full); border: 0; background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.dash-job-info:hover, .dash-job-info[aria-expanded="true"] { background: var(--glass-pill-hover); color: var(--text-primary); }
+.dash-job-about { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.dash-job-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
 /* The storage map: bar parts and rows light each other up. */
 .dash-map { display: flex; flex-direction: column; gap: 12px; }

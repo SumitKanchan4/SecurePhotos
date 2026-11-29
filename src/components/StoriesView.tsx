@@ -12,6 +12,7 @@ import type { NavTab } from "../store/useAppStore";
 import { useAppStore } from "../store/useAppStore";
 import { apiFetch, getThumbnailUrl } from "../services/api";
 import { collageRows, plural, storyKind, storyMeta } from "./stories/storiesFormat";
+import { CollagePreview } from "./CollagePreview";
 
 /** Collage ideas shown at first; a big library can have over a hundred. */
 const COLLAGES_FIRST = 6;
@@ -120,6 +121,9 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
   const [making, setMaking] = useState(false);
   const [savingCollage, setSavingCollage] = useState<string | null>(null);
   const [collagesShown, setCollagesShown] = useState(COLLAGES_FIRST);
+  // The collage idea shown full screen before it is saved (owner, 2026-11-29).
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewing = previewId ? (collages ?? []).find((c) => c.id === previewId) ?? null : null;
 
   const loadStories = useCallback(async () => {
     const get = async (path: string): Promise<StoryModel[] | null> => {
@@ -376,7 +380,12 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                 let next = 0;
                 return (
                   <div key={idea.id} className="sto-collage">
-                    <div className="sto-collage-grid" aria-hidden="true">
+                    <button
+                      type="button"
+                      className="sto-collage-grid"
+                      aria-label={`${idea.is_already_saved ? "Open" : "Preview"} ${idea.title}`}
+                      onClick={() => (idea.is_already_saved ? openCollage(idea) : setPreviewId(idea.id))}
+                    >
                       {collageRows(ids.length).map((cols, r) => (
                         <div key={r} className="sto-collage-row" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
                           {ids.slice(next, (next += cols)).map((id) => (
@@ -384,7 +393,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                           ))}
                         </div>
                       ))}
-                    </div>
+                    </button>
                     <div className="sto-collage-foot">
                       <span className="sto-collage-text">
                         <span className="alb-cover-name">{idea.title}</span>
@@ -395,6 +404,10 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                           Open
                         </button>
                       ) : (
+                        <>
+                        <button type="button" className="dash-btn dash-btn-small" onClick={() => setPreviewId(idea.id)}>
+                          Preview
+                        </button>
                         <button
                           type="button"
                           className="dash-btn dash-btn-small"
@@ -405,6 +418,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                           {savingCollage === idea.id && <Loader2 size={12} className="spin" />}
                           {savingCollage === idea.id ? "Saving…" : "Save"}
                         </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -422,6 +436,17 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
         </section>
       )}
 
+      {previewing && (
+        <CollagePreview
+          title={previewing.title}
+          photoIds={previewing.photo_ids}
+          layout={previewing.layout || "mosaic"}
+          saving={savingCollage === previewing.id}
+          saved={Boolean(previewing.is_already_saved)}
+          onSave={() => saveCollage(previewing)}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
     </div>
   );
 };

@@ -134,9 +134,19 @@ export const App: React.FC = () => {
   const displayedPhotos = photos;
 
   // Background work for the Photos header (enhancing, preparing videos, importing).
-  const { optimizationProgress, videoProgress, importProgress, restoreJobs, preparing } = useBackgroundProgress({
+  const { optimizationProgress, videoProgress, importProgress, restoreJobs, preparing, optimize } = useBackgroundProgress({
     onPhotoEnhanced: (id) => setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, is_optimized: true, is_enhanced: true } : p))),
     onBatchFinished: () => loadPhotos(),
+    // T47: a photo queued in its details ("check back later") is ready.
+    onPhotosEnlarged: (made, failed) => {
+      if (made.length === 1) {
+        const m = made[0];
+        showToast(`A photo is now ${m.size.toUpperCase()}${m.ai ? ", enlarged with AI" : ""}.`, "success");
+      } else if (made.length > 1) {
+        showToast(`${made.length} photos are now enlarged${made.some((m) => m.ai) ? " with AI" : ""}.`, "success");
+      }
+      if (failed > 0) showToast(`${failed === 1 ? "A photo" : `${failed} photos`} couldn't be enlarged. Please try again.`, "warning");
+    },
   });
 
 
@@ -466,8 +476,8 @@ export const App: React.FC = () => {
   // H10 / A4: everything working in the background, for the Activity page, the header pill
   // and the rail's status ring.
   const activity = useMemo(
-    () => buildActivity({ restore: restoreJobs, enhance: optimizationProgress, video: videoProgress, importing: importProgress, preparing }),
-    [restoreJobs, optimizationProgress, videoProgress, importProgress, preparing],
+    () => buildActivity({ restore: restoreJobs, enhance: optimizationProgress, video: videoProgress, importing: importProgress, preparing, optimize }),
+    [restoreJobs, optimizationProgress, videoProgress, importProgress, preparing, optimize],
   );
   // P4: once the last import's photos are ready, say what it brought (once per import).
   const shownImportBatch = useRef<number | null>(null);
@@ -1165,6 +1175,7 @@ export const App: React.FC = () => {
         currentIndex={lightboxIndex ?? 0}
         isOpen={lightboxIndex !== null}
         optimizationProgress={optimizationProgress}
+        enlargeFinished={optimize?.enlarge?.finished}
         onClose={() => {
           setLightboxIndex(null);
           setLightboxPhotos(null);

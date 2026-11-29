@@ -3,7 +3,7 @@
 #[path = "../src/library.rs"]
 mod library;
 
-use library::{choose_library_dir, update_install_dir_arg, webview_profile_dir};
+use library::{browser_args, choose_library_dir, update_install_dir_arg, webview_profile_dir};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -34,6 +34,15 @@ fn development_settings_come_first_in_the_engines_order() {
 #[test]
 fn an_update_installs_into_the_folder_the_app_runs_from() {
     assert_eq!(update_install_dir_arg(Path::new(r"G:\My Photos App")), r"/D=G:\My Photos App");
+}
+
+/// T42: the cache limit replaces wry's own browser arguments, so they must still be there.
+#[test]
+fn the_browser_keeps_its_defaults_and_gets_a_cache_limit() {
+    let args = browser_args();
+    assert!(args.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+    assert!(args.contains("--autoplay-policy=no-user-gesture-required"));
+    assert!(args.contains("--disk-cache-size=67108864"));
 }
 
 /// T36: tauri-plugin-updater adds our installer arguments (the `/D=` above) only to an existing

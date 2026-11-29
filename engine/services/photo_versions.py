@@ -67,17 +67,38 @@ def not_superseded(alias: str = "p") -> str:
 
 
 def stack_top(alias: str = "") -> str:
-    """SQL condition (A8): the one tile a photo group shows in the library.
+    """SQL condition (A8): the tiles a photo group shows in the library.
 
     An original with an improved copy outside Trash is hidden behind it, and of several
     copies only the newest shows. The viewer's Original / Improved switch reaches the rest.
+    T46 (owner, 2026-11-29): after "Keep both" (``both_kept`` on the copy) the original is a
+    tile of its own beside it; a copy still waiting for the choice keeps it hidden.
     """
     a = f"{alias}." if alias else "photos."
     return (
         "NOT EXISTS (SELECT 1 FROM photos stk WHERE stk.trashed_at IS NULL AND ("
-        f"stk.derived_from_id = {a}id OR ({a}derived_from_id IS NOT NULL "
+        f"(stk.derived_from_id = {a}id AND COALESCE(stk.both_kept, 0) = 0) OR ({a}derived_from_id IS NOT NULL "
         f"AND stk.derived_from_id = {a}derived_from_id AND stk.id > {a}id)))"
     )
+
+
+def one_per_pair(alias: str = "") -> str:
+    """SQL condition: one photo per group, for Stories and highlights (owner 2026-11-16: "one
+    photo, not two"), also after Keep both: the newest improved copy."""
+    return f"{stack_top(alias)} AND {not_superseded(alias or 'photos')}"
+
+
+async def original_is_own_tile(conn: aiosqlite.Connection, original_id: int) -> bool:
+    """True when ``original_id`` has improved copies and shows beside them (Keep both, T46)."""
+    async with conn.execute(
+        """
+        SELECT EXISTS (SELECT 1 FROM photos c WHERE c.derived_from_id = ?1 AND c.trashed_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM photos c WHERE c.derived_from_id = ?1 AND c.trashed_at IS NULL
+                           AND COALESCE(c.both_kept, 0) = 0);
+        """,
+        (original_id,),
+    ) as cur:
+        return bool((await cur.fetchone())[0])
 
 
 CHOICES = ("keep_improved", "keep_both", "keep_original")
@@ -135,7 +156,8 @@ async def choose(conn: aiosqlite.Connection, copy_ids: Sequence[int], choice: st
     """The user's choice for improved copies (A8). Returns how many pairs it applied to.
 
     - ``keep_improved``: the original goes to Trash (30 days; "Restore original" brings it back).
-    - ``keep_both``: both stay (one tile in the library, the original behind the improved one).
+    - ``keep_both``: both stay, as two tiles side by side in the library (T46; before, the
+      original hid behind the improved one).
     - ``keep_original``: the improved copy goes to Trash.
 
     Raises:
@@ -152,7 +174,10 @@ async def choose(conn: aiosqlite.Connection, copy_ids: Sequence[int], choice: st
             await trash_photo(conn, row["derived_from_id"])
         elif choice == "keep_original":
             await trash_photo(conn, copy_id)
-        await conn.execute("UPDATE photos SET choice_pending = 0 WHERE id = ?;", (copy_id,))
+        # T46: Keep both shows both photos in the library.
+        await conn.execute(
+            "UPDATE photos SET choice_pending = 0, both_kept = ? WHERE id = ?;", (1 if choice == "keep_both" else 0, copy_id)
+        )
         done += 1
     await conn.commit()
     return done
@@ -221,7 +246,9 @@ def thumbnail_webp(data: bytes, size: int = 1024) -> bytes:
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
     img = img.filter(ImageFilter.UnsharpMask(radius=1.0, percent=115, threshold=3))
     out = io.BytesIO()
-    img.save(out, "WEBP", quality=88, method=4)
+    from engine.services.thumbnail_service import THUMBNAIL_QUALITY
+
+    img.save(out, "WEBP", quality=THUMBNAIL_QUALITY, method=4)
     return out.getvalue()
 
 
@@ -427,22 +454,26 @@ async def with_versions(conn: aiosqlite.Connection, photo_ids: Sequence[int]) ->
     Owner feedback 2026-11-18: one tile stands for the whole group, so deleting it deletes the
     group; otherwise the original behind an improved copy would come back on its own.
     ("What to keep" is how to drop just one version.)
+    T46: after Keep both the original is a tile of its own: deleting it deletes only it, and
+    deleting the improved tile leaves it.
     """
     ids = [int(i) for i in photo_ids]
     if not ids:
         return []
-    marks = ",".join("?" * len(ids))
-    async with conn.execute(
-        f"""
-        SELECT m.id FROM photos m
-        WHERE m.id IN ({marks})
-           OR COALESCE(m.derived_from_id, m.id) IN (
-                SELECT COALESCE(p.derived_from_id, p.id) FROM photos p WHERE p.id IN ({marks}));
-        """,
-        (*ids, *ids),
-    ) as cur:
-        found = [r[0] for r in await cur.fetchall()]
-    return sorted(set(found) | set(ids))
+    found = set(ids)
+    for photo_id in dict.fromkeys(ids):
+        async with conn.execute("SELECT COALESCE(derived_from_id, id), derived_from_id IS NULL FROM photos WHERE id = ?;", (photo_id,)) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            continue
+        root, is_original = int(row[0]), bool(row[1])
+        apart = await original_is_own_tile(conn, root)
+        if is_original and apart:
+            continue  # Its own tile: only itself.
+        async with conn.execute("SELECT id FROM photos WHERE id = ? OR derived_from_id = ?;", (root, root)) as cur:
+            members = [int(r[0]) for r in await cur.fetchall()]
+        found.update(m for m in members if not (apart and m == root))
+    return sorted(found)
 
 
 async def restore_with_versions(conn: aiosqlite.Connection, photo_ids: Sequence[int]) -> int:
@@ -517,5 +548,8 @@ async def restore_original(conn: aiosqlite.Connection, photo_id: int) -> int:
     if original is None:
         raise VersionError("The original was deleted for good.")
     await conn.execute("UPDATE photos SET trashed_at = NULL, trash_expires_at = NULL WHERE id = ?;", (original["id"],))
+    # T46: bringing the original back keeps both, so it shows beside this copy (unless the copy
+    # still waits for the "what to keep" choice).
+    await conn.execute("UPDATE photos SET both_kept = 1 WHERE id = ? AND choice_pending = 0;", (photo_id,))
     await conn.commit()
     return original["id"]

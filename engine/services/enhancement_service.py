@@ -1,8 +1,9 @@
 """Single-version photo enhancement pipeline (backlog item C1).
 
 Owner decisions (2026-11-10): every imported photo is enhanced and the result
-replaces the original; small photos are enlarged to 8K; output is AVIF with the
-camera details kept; the quality slider controls AVIF quality. Blurry-face
+replaces the original; output is AVIF with the camera details kept; the quality
+slider controls AVIF quality. Size: Auto keeps the photo's own size and cleans it
+(T40, 2026-11-29); 2K / 4K / 8K bring it to that size. Blurry-face
 restoration was removed in H9 (no permissively licensed model; CodeFormer is
 non-commercial).
 
@@ -22,7 +23,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Optional, Tuple, Union
 
 from PIL import Image, ImageFilter, ImageOps
 
@@ -34,24 +35,19 @@ logger = logging.getLogger("securephotos.enhancement")
 TARGET_LONG_EDGE = 7680  # 8K
 # Settings → Photo size (owner, 2026-11-19): the long edge each choice brings photos to.
 PHOTO_SIZES = {"2k": 2560, "4k": 3840, "8k": 7680}
-# Auto (owner, 2026-11-21; the default): decided per photo from its own pixel count when it is
-# enhanced. Full-size photos (6 MP and up: phone and camera originals, scans) get 8K and stay
-# lighter than the original JPEG; smaller ones (WhatsApp, screenshots) get 4K, so they aren't
-# blown up to many times their size (measured 2026-11-21: small photos grew 4-8x at 8K).
+# Auto (T40, owner 2026-11-29; the default): every photo keeps its own size and is cleaned of
+# JPEG compression damage (see natural_photo). Before, Auto enlarged photos to 4K or 8K, which
+# made them several times bigger with no real detail.
 AUTO = 0
-AUTO_FULL_SIZE_PIXELS = 6_000_000
 DEFAULT_PHOTO_SIZE = "auto"
 
 
 def photo_size_to_long_edge(value) -> int:
-    """The long edge for a stored ``photo_resolution`` setting; ``AUTO`` for "auto" and unknown
-    values (the renderer then decides per photo, :func:`auto_long_edge`)."""
+    """The long edge for a stored ``photo_resolution`` setting; ``AUTO`` (the photo's own size)
+    for "auto" and unknown values."""
     return PHOTO_SIZES.get(str(value or "").lower(), AUTO)
 
 
-def auto_long_edge(width: int, height: int) -> int:
-    """Auto's choice for one photo: 8K for full-size photos, 4K for smaller ones."""
-    return PHOTO_SIZES["8k"] if width * height >= AUTO_FULL_SIZE_PIXELS else PHOTO_SIZES["4k"]
 EXIF_ORIENTATION_TAG = 0x0112
 
 QUALITY_SLIDER_MIN, QUALITY_SLIDER_MAX = 12, 28
@@ -94,22 +90,25 @@ class EnhancedPhoto:
     size: int
 
     mime_type: str = "image/avif"
+    # T47: enlarged with AI.
+    ai: bool = False
 
 
-# T31b (owner, 2026-11-24): small photos can be enlarged with AI (Real-ESRGAN) instead of the
-# resize + sharpen, on computers whose graphics card the speed test found fast for it. Off by
-# default (Settings → Photos) until the owner has compared both. Only for small photos: the model
-# takes at most 1920 px, so a larger photo would lose detail on the way in and keeps more with the
-# resize. WhatsApp-size photos (1600–2048 px) qualify; Auto brings them to 4K (about 1.9x).
+# T31b / T47: small photos are enlarged with AI (Real-ESRGAN) instead of the resize + sharpen:
+# cleaner edges (it can't add real detail). Imports: Settings → Photos switch (off by default; the
+# owner, 2026-11-29: the switch says imports get slower). One photo's 2K/4K/8K in its details:
+# always (``photo_size``, in a queue). On the graphics card where the speed test found it faster,
+# otherwise on the processor (about 17 s for a 960 x 1280 photo on the owner's laptop). Only for
+# small photos: the model takes at most 1920 px, so a larger photo would lose detail on the way in
+# and keeps more with the resize.
 AI_ENLARGE_MAX_SOURCE = 2048
 AI_ENLARGE_MIN_SCALE = 1.5
 
 
-def ai_enlarge_ready() -> bool:
-    """True when this computer runs the enlarging model on its graphics card."""
-    from engine.services import ai_device
-
-    return ai_device.device_for("realesr") == ai_device.GPU
+def enlarges_with_ai(long_edge: int, target_long_edge: int) -> bool:
+    """True when a photo ``long_edge`` px long, brought to ``target_long_edge``, is small enough and
+    grows enough for the AI enlarger."""
+    return 0 < long_edge <= AI_ENLARGE_MAX_SOURCE and target_long_edge >= AI_ENLARGE_MIN_SCALE * long_edge
 
 
 def _enlarge_with_ai(img: Image.Image, target_long_edge: int) -> "Image.Image | None":
@@ -117,11 +116,13 @@ def _enlarge_with_ai(img: Image.Image, target_long_edge: int) -> "Image.Image | 
     from engine.services import ai_device
     from engine.services.neural_sr_service import neural_upscale
 
+    on_card = ai_device.device_for("realesr") == ai_device.GPU
     try:
         big = neural_upscale(img)
     except Exception as err:
         logger.warning("AI enlarging failed; using the resize: %s", str(err)[:200])
-        ai_device.mark_cpu(["realesr"], "stopped working on the graphics card")
+        if on_card:
+            ai_device.mark_cpu(["realesr"], "stopped working on the graphics card")
         return None
     # The exact size the resize would give (from the original, so rounding never differs by a pixel).
     ratio = target_long_edge / max(img.size)
@@ -139,7 +140,13 @@ def _has_alpha(img: Image.Image) -> bool:
 
 
 def render_enhanced_avif(
-    source: Union[Path, bytes], avif_quality: int, target_long_edge: int = AUTO, ai_enlarge: bool = False
+    source: Union[Path, bytes],
+    avif_quality: int,
+    target_long_edge: int = AUTO,
+    ai_enlarge: bool = False,
+    exact_size: Optional[Tuple[int, int]] = None,
+    own_size: Optional[Tuple[int, int]] = None,
+    report: Optional[dict] = None,
 ) -> Tuple[bytes, int, int]:
     """Enhances an image entirely in memory and returns it encoded as AVIF.
 
@@ -151,35 +158,74 @@ def render_enhanced_avif(
     Args:
         source: Image file path, or the image file's bytes (e.g. a decrypted vault photo).
         avif_quality: AVIF quality from :func:`slider_to_avif_quality`.
-        target_long_edge: Photo size from :func:`photo_size_to_long_edge` (``AUTO``: by the photo's own size).
-        ai_enlarge: Settings → Photos, "Enlarge small photos with AI" (T31b): used only when the
-            photo is small (``AI_ENLARGE_MAX_SOURCE``), grows at least ``AI_ENLARGE_MIN_SCALE`` and the
-            graphics card runs the model.
+        target_long_edge: Photo size from :func:`photo_size_to_long_edge` (``AUTO``: the photo's own
+            size, cleaned of JPEG compression damage; T40).
+        ai_enlarge: Enlarge small photos with AI (T31b; imports: the Settings switch, one photo's
+            size: always, T47): used only when the photo is small (``AI_ENLARGE_MAX_SOURCE``) and
+            grows at least ``AI_ENLARGE_MIN_SCALE``; on the graphics card or the processor.
+        exact_size: (width, height) to bring the upright photo to, instead of all the above: a
+            photo enlarged by an older version, back to its own size (T40). Lanczos only; it was
+            sharpened when it was enlarged. When it comes down from an enlarged copy and JPEG
+            blocks show, they are cleaned and the Auto sharpen is applied (T45).
+        own_size: (width, height) the photo was imported at: an enlarged non-JPEG copy is brought
+            back to it and cleaned of JPEG blocks before ``target_long_edge`` is applied (T45).
+        report: When given, ``report["ai"]`` says whether the AI enlarger made it (T47).
 
     Returns:
         (AVIF bytes, width, height).
     """
+    from engine.services import natural_photo
+
     opened = Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source)
     with opened as im:
         exif = im.getexif()
         icc_profile = im.info.get("icc_profile")
         # An improved copy's AI label (IPTC digital source type, H10) must survive 8K (P2).
         xmp = im.info.get("xmp")
-        upright = ImageOps.exif_transpose(im)
+        is_jpeg = im.format == "JPEG"
+        stored: Image.Image = im
+        # T40: the compression damage is removed where the JPEG's 8x8 grid is, before turning; T45:
+        # before enlarging to 2K/4K/8K too, which would otherwise magnify the blocks.
+        if exact_size is None and natural_photo.needs_cleaning(im):
+            stored = natural_photo.clean_compression(im)
+            if im.info.get("exif"):
+                stored.info["exif"] = im.info["exif"]  # So it is still turned upright.
+        upright = ImageOps.exif_transpose(stored)
         alpha = _has_alpha(upright)
         upright = upright.convert("RGBA" if alpha else "RGB")
 
     if EXIF_ORIENTATION_TAG in exif:
         exif[EXIF_ORIENTATION_TAG] = 1
 
-    if target_long_edge == AUTO:
-        target_long_edge = auto_long_edge(*upright.size)
-    enhanced = None
-    small = max(upright.size) <= AI_ENLARGE_MAX_SOURCE and target_long_edge >= AI_ENLARGE_MIN_SCALE * max(upright.size)
-    if ai_enlarge and not alpha and small and ai_enlarge_ready():
-        enhanced = _enlarge_with_ai(upright, target_long_edge)
-    if enhanced is None:
-        enhanced = enhance_pixels(upright, target_long_edge)
+    # T45: a copy an older version enlarged (its JPEG is gone) first goes back to its own size,
+    # where the enlarged JPEG blocks line up on the 8x8 grid again and can be cleaned.
+    back_to = exact_size if exact_size is not None else own_size
+    cleaned_back = False
+    if back_to is not None and not is_jpeg:
+        size = (max(1, int(back_to[0])), max(1, int(back_to[1])))
+        if max(upright.size) > max(size) + 2:
+            upright = upright.resize(size, Image.Resampling.LANCZOS)
+            blind = natural_photo.clean_blocks_blind(upright)
+            cleaned_back = blind is not upright
+            upright = blind
+
+    if exact_size is not None:
+        size = (max(1, int(exact_size[0])), max(1, int(exact_size[1])))
+        enhanced = upright.resize(size, Image.Resampling.LANCZOS) if upright.size != size else upright.copy()
+        if cleaned_back:  # The light sharpen of the Auto look, as on a cleaned import.
+            enhanced = enhanced.filter(natural_photo.SHARPEN)
+    elif target_long_edge == AUTO:
+        # T40 (owner, 2026-11-29): the photo's own size, never enlarged; a photo (JPEG) gets the
+        # light sharpen of the owner's chosen look, a screenshot or drawing (PNG...) stays as it is.
+        enhanced = upright.filter(natural_photo.SHARPEN) if is_jpeg else upright.copy()
+    else:
+        enhanced = None
+        if ai_enlarge and not alpha and enlarges_with_ai(max(upright.size), target_long_edge):
+            enhanced = _enlarge_with_ai(upright, target_long_edge)
+        if report is not None:
+            report["ai"] = enhanced is not None
+        if enhanced is None:
+            enhanced = enhance_pixels(upright, target_long_edge)
 
     save_kwargs = {"quality": avif_quality}
     if len(exif):
@@ -220,8 +266,9 @@ def enhance_to_avif(source: Path, avif_quality: int, target_long_edge: int = AUT
     """
     dest = source if source.suffix.lower() == ".avif" else unique_path(source.with_suffix(".avif"))
     temp = dest.parent / f".{dest.name}.opt.tmp"
+    report: dict = {}
     try:
-        data, width, height = render_enhanced_avif(source, avif_quality, target_long_edge, ai_enlarge)
+        data, width, height = render_enhanced_avif(source, avif_quality, target_long_edge, ai_enlarge, report=report)
         with open(temp, "wb") as fh:
             fh.write(data)
             fh.flush()
@@ -232,4 +279,4 @@ def enhance_to_avif(source: Path, avif_quality: int, target_long_edge: int = AUT
         raise
 
     logger.info("Enhanced %s -> %s (%dx%d, %d bytes)", source.name, dest.name, width, height, len(data))
-    return EnhancedPhoto(path=dest, width=width, height=height, size=len(data))
+    return EnhancedPhoto(path=dest, width=width, height=height, size=len(data), ai=bool(report.get("ai")))

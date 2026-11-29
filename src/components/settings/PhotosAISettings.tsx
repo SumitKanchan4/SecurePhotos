@@ -24,11 +24,11 @@ export const QUALITY_OPTIONS: { value: number; label: string; description: strin
 /** Owner, 2026-11-19: the size photos are enhanced to, next to Photo quality. Videos have their
  *  own size (never above 4K; owner decision the same day). */
 export const SIZE_OPTIONS: { value: PhotoSize; label: string; description: string }[] = [
-  // Owner, 2026-11-21: Auto, the default, decides per photo.
-  { value: "auto", label: "Auto", description: "Full-size photos from your phone or camera are kept at 8K; smaller ones, like WhatsApp photos, at 4K. Sharp and light." },
-  { value: "2k", label: "2K", description: "2560 px on the long side. The smallest files; fine for screens and sharing." },
-  { value: "4k", label: "4K", description: "3840 px on the long side. Sharp on big screens; about a third of the space of 8K." },
-  { value: "8k", label: "8K", description: "7680 px on the long side. The most room to zoom and print; the biggest files." },
+  // T40 (owner, 2026-11-29): Auto, the default, keeps each photo at its own size and cleans it.
+  { value: "auto", label: "Auto", description: "Recommended. Each photo keeps its own size and is cleaned of the blur and blocks that compression leaves (WhatsApp photos especially). Clear and natural, and the least space." },
+  { value: "2k", label: "2K", description: "Every photo is brought to 2560 px on the long side. Smaller photos are enlarged: bigger files, but no extra detail." },
+  { value: "4k", label: "4K", description: "Every photo is brought to 3840 px on the long side. Smaller photos are enlarged: bigger files, but no extra detail." },
+  { value: "8k", label: "8K", description: "Every photo is brought to 7680 px on the long side. The biggest files; smaller photos gain no extra detail." },
 ];
 
 export const VIDEO_SIZE_OPTIONS: { value: VideoSize; label: string; description: string }[] = [
@@ -101,7 +101,7 @@ export const PhotosAISettings: React.FC<PhotosAISettingsProps> = ({ settings, up
         </SettingRow>
         <SettingRow
           title="Photo size"
-          description={`${(SIZE_OPTIONS.find((o) => o.value === settings.photo_resolution) ?? SIZE_OPTIONS[0]).description} ${settings.photo_resolution === "2k" || settings.photo_resolution === "4k" ? "Larger photos are reduced, and the larger version isn't kept. " : ""}For new imports.`}
+          description={`${(SIZE_OPTIONS.find((o) => o.value === settings.photo_resolution) ?? SIZE_OPTIONS[0]).description} ${settings.photo_resolution === "2k" || settings.photo_resolution === "4k" ? "Larger photos are reduced, and the larger version isn't kept. " : ""}For new imports; one photo can be changed in its details.`}
         >
           <ChoicePills
             label="Photo size"
@@ -112,7 +112,7 @@ export const PhotosAISettings: React.FC<PhotosAISettingsProps> = ({ settings, up
         </SettingRow>
         <SettingRow
           title="Enlarge small photos with AI"
-          description="On computers whose graphics card is fast enough (see Settings, under Storage), small photos such as WhatsApp pictures are enlarged with AI for crisper detail. Other computers keep the usual resize. For new imports."
+          description="Only with Photo size 2K, 4K or 8K (Auto never enlarges). Small photos, such as WhatsApp pictures, are enlarged with AI instead of the usual resize: cleaner edges, though no AI can add detail the photo never had. Imports get slower: about 20 seconds for each small photo, less with a fast graphics card. For new imports; when you choose 2K, 4K or 8K for one photo in its details, AI is always used."
         >
           <ToggleSwitch
             checked={Boolean(settings.photo_enlarge_ai)}

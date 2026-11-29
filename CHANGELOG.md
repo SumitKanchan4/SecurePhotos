@@ -4,6 +4,31 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+### Clearer photos that take less space
+- **Photo size Auto keeps each photo at its own size.** Before, Auto enlarged small photos to 4K and the rest to 8K: the files grew several times bigger without any real detail. Now photos keep their own size, and photos with heavy compression, like those sent over WhatsApp, are cleaned of the blur and blocks it leaves. 2K, 4K and 8K still bring every photo to that size, and Settings says what each choice does.
+- **One photo's size can be changed in its details:** Own size, 2K, 4K or 8K. Reducing a photo below its own size asks first.
+- **Small photos are enlarged with AI.** When you choose 2K, 4K or 8K for a small photo, like one sent over WhatsApp, it is enlarged with AI for cleaner edges. No AI can add detail the photo never had, but it looks crisper than a plain enlargement. It takes about 20 seconds a photo, so the photo waits in a queue: the app tells you it was added, Activity shows how it's going, and a message says when it is ready. Photos enlarged earlier without AI say so in their details; choose the same size again to redo them with AI.
+- **"Enlarge small photos with AI" now works on any computer,** not only on those with a fast graphics card. It applies to imports at 2K, 4K or 8K, and Settings says that it makes imports slower.
+- **The viewer always shows a photo's latest version** after its size changes, instead of a copy the window kept from before.
+- **No more blocks when zooming in.** Photos are cleaned of compression blocks before 2K, 4K or 8K enlarges them, so the blocks aren't magnified.
+- **Optimize photos** on the Dashboard: photos an earlier version enlarged go back to the size they were imported at, and the compression blocks that enlarging magnified are cleaned away. The card shows how many there are and how much space it frees; the info button explains it. Changing such a photo's size in its details cleans it the same way. While it runs, the card and Activity show how far it has got.
+- **Sharper on screen.** When the viewer shows a photo bigger than its own pixels, it sharpens it lightly.
+- **Smaller thumbnails,** about a third smaller, with no visible change.
+- **Less browser cache on your drive:** the window's cache of photos is limited to 64 MB.
+
+### Improvements look natural
+- **Faces keep their skin tone and texture.** "Sharpen blurry faces" now adds only detail: the skin's colour and light come from the photo, and some of its natural grain stays.
+- **"Fix faded colours" leaves skin tones nearly as they are,** while other colours come back.
+- **Old photos are cleaned before they are fixed,** so fixing colours doesn't bring out compression blocks.
+- **"Keep both" shows both photos in your library,** side by side, original first. Before, the original was hidden behind the improved photo. Deleting one of them leaves the other. Photos you kept both of earlier show both too. Stories still show each photo once.
+
+### Collages
+- **See a collage before you save it.** Collage ideas in Stories have a Preview button (or click the collage), and Create Collage has one too: the collage opens full screen exactly as it will be saved, with Save right there. Click it to see it at its real size. Nothing is added to your library until you save.
+- **Collage ideas fit their cards.** The cards next to the big collage idea were stretched to its height, so their photos looked small at the top of a mostly empty card. Now the big one is exactly two rows of the small ones.
+
+### Zoom like Windows Photos
+- Zooming uses the whole viewer, not just the photo's frame. The mouse wheel and double-click zoom towards the mouse, dragging stops at the photo's edges, and the percentage is of the photo's real pixels (100% = actual size).
+
 ### Fixes
 - **Updates on another computer.** When your drive is plugged into another computer and you update from inside the app, the copy on the drive is now updated. Before, the update was installed on that computer instead, and the drive kept the old version. Nothing is added to that computer.
 - **Updating from 1.0.0 or earlier on another computer.** This first update still installs the old way. Update from the computer you installed SecurePhotos on, or run the new installer and choose the folder on your drive.

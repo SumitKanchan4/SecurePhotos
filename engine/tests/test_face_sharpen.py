@@ -28,7 +28,7 @@ def _face(x: float, y: float, scale: float = 0.25) -> np.ndarray:
 
 
 class WhiteFaces:
-    """A fake GFPGAN: every face comes back pure white, so the paste is easy to measure."""
+    """A fake GFPGAN that only brightens: every face comes back pure white."""
 
     def run(self, _outputs, feeds):
         x = feeds["input"]
@@ -36,10 +36,22 @@ class WhiteFaces:
         return [np.ones_like(x)]
 
 
+STRIPE = 0.5  # In GFPGAN's -1..1 units: +-64 grey levels.
+
+
+class StripedFaces:
+    """A fake GFPGAN that adds detail (stripes 64 px apart on its 512 px face), nothing else."""
+
+    def run(self, _outputs, feeds):
+        x = feeds["input"]
+        stripes = np.where((np.arange(512) // 32) % 2 == 0, STRIPE, -STRIPE).astype(np.float32)
+        return [np.clip(x + stripes[None, None, None, :], -1, 1)]
+
+
 @pytest.fixture
 def fake_faces(monkeypatch):
     """Faces A and B side by side (their soft edges overlap), C apart; likeness per face."""
-    faces = {"list": [_face(20, 20), _face(90, 20), _face(220, 140, 0.18)], "likeness": [0.9, 0.9, 0.9]}
+    faces = {"list": [_face(20, 20), _face(90, 20), _face(220, 140, 0.18)], "likeness": [0.9, 0.9, 0.9], "model": StripedFaces()}
     monkeypatch.setattr(face_sharpen, "find_faces", lambda rgb, min_px=24: list(faces["list"]))
     monkeypatch.setattr(face_sharpen, "count_faces", lambda rgb, min_px=24: len(faces["list"]))
     calls = iter(range(1000))
@@ -48,10 +60,15 @@ def fake_faces(monkeypatch):
     @contextlib.contextmanager
     def use_model(key):
         assert key == "gfpgan"
-        yield WhiteFaces()
+        yield faces["model"]
 
     monkeypatch.setattr(onnx_sessions, "use_model", use_model)
     return faces
+
+
+def _window(img: np.ndarray, centre, r: int = 6) -> np.ndarray:
+    y, x = centre
+    return img[y - r:y + r + 1, x - r:x + r + 1, 0].astype(np.float64)
 
 
 def _grey() -> np.ndarray:
@@ -73,15 +90,54 @@ def test_owner_rule_faces_that_no_longer_look_alike_are_left_as_they_were():
     assert face_sharpen.LIKENESS_KEEP == 0.45
 
 
-def test_faces_are_pasted_at_80_percent_inside_the_face_only(fake_faces):
+def test_faces_get_80_percent_of_the_detail_inside_the_face_only(fake_faces):
     fake_faces["likeness"] = [0.9, 0.9, 0.3]  # C no longer looks like the same person.
     out, records, crops = face_sharpen.sharpen_faces(_grey())
     a, c = _centre(fake_faces["list"][0]), _centre(fake_faces["list"][2])
-    assert abs(int(out[a][0]) - round(GREY * 0.2 + 255 * 0.8)) <= 1
+    swing = _window(out, a).max() - _window(out, a).min()  # Stripes: +-64 grey levels at full strength.
+    assert 0.6 * 128 < swing <= 0.85 * 128
     assert (out[c] == GREY).all()                 # Left as it was.
     assert (out[H - 3, 5] == GREY).all()          # Far from every face: untouched.
     assert [r["strength"] for r in records] == [0.8, 0.8, 0.0]
     assert [r["likeness"] for r in records] == [0.9, 0.9, 0.3] and len(crops) == 3
+
+
+def test_a_sharpened_face_keeps_the_photos_skin_tone_and_light(fake_faces):
+    """T43 (owner, 2026-11-29): GFPGAN brightened faces; only its detail is used now."""
+    fake_faces["model"] = WhiteFaces()
+    out, _records, _crops = face_sharpen.sharpen_faces(_grey())
+    a = _centre(fake_faces["list"][0])
+    assert abs(_window(out, a).mean() - GREY) <= 2  # Not brightened.
+
+
+def test_a_sharpened_face_keeps_half_of_the_photos_own_grain(fake_faces):
+    """T43: skin texture and film grain don't disappear under the sharpened face."""
+    rng = np.random.default_rng(43)
+    base = np.clip(GREY + rng.normal(0, 12, (H, W, 1)), 0, 255).repeat(3, axis=2).astype(np.uint8)
+    fake_faces["model"] = WhiteFaces()  # A perfectly smooth restored face.
+    out, _records, _crops = face_sharpen.sharpen_faces(base)
+    a = _centre(fake_faces["list"][0])
+    # The mask is 80% here: about 0.2 + 0.8 * 0.5 of the finest grain stays.
+    assert _window(out, a).std() > 0.4 * _window(base, a).std()
+
+
+def test_fix_faded_colours_leaves_skin_tones_nearly_as_they_were():
+    """T43: colours get richer (x1.12) but skin barely (x1.03), so it doesn't turn orange."""
+    import cv2
+
+    img = np.zeros((200, 400, 3), np.uint8)
+    img[:, :200] = (205, 160, 135)  # Skin.
+    img[:, 200:] = (90, 140, 200)   # Sky.
+    img[:6], img[-6:] = 0, 255  # Black and white bands: the full range already, so only the colour step acts.
+    out = old_photo_processors.fix_faded_colours(img)
+
+    def chroma(rgb, x):
+        lab = cv2.cvtColor((rgb[100:101, x:x + 1].astype(np.float32) / 255.0), cv2.COLOR_RGB2Lab)[0, 0]
+        return float(np.hypot(lab[1], lab[2]))
+
+    skin_gain = chroma(out, 60) / chroma(img, 60)
+    sky_gain = chroma(out, 340) / chroma(img, 340)
+    assert skin_gain < 1.06 and sky_gain > 1.09
 
 
 def test_rebuilding_gives_the_same_image_and_a_switched_off_face_keeps_its_neighbour(fake_faces):
@@ -94,7 +150,7 @@ def test_rebuilding_gives_the_same_image_and_a_switched_off_face_keeps_its_neigh
     # Where A's and B's soft edges overlap, B's sharpening survives (putting the old pixels
     # back would have wiped it).
     overlap = (_centre(fake_faces["list"][0])[0], 130)
-    assert without_a[overlap][0] > GREY + 20
+    assert _window(without_a, overlap, 4).std() > 10
 
 
 def test_sharpened_faces_pack_and_unpack_exactly():
@@ -175,13 +231,19 @@ async def test_viewer_sees_each_face_and_can_switch_one_off_before_keeping(face_
         full = _decode((await client.get(f"/api/restore/jobs/{job_id}/result")).content)
         off = _decode((await client.get(f"/api/restore/jobs/{job_id}/result?faces_off=0")).content)
         assert (await client.get(f"/api/restore/jobs/{job_id}/result?faces_off=nose")).status_code == 400
-        assert full[a][0] > 200 and abs(int(off[a][0]) - GREY) <= 3 and abs(int(off[b][0]) - int(full[b][0])) <= 3
+        def swing(img, at):
+            w = _window(img, at)
+            return w.max() - w.min()
+
+        # Sharpened = the fake's stripes are there (T43: detail, not brighter skin).
+        assert swing(full, a) > 60 and swing(off, a) <= 8 and abs(swing(off, b) - swing(full, b)) <= 8
         res = await client.post(f"/api/restore/jobs/{job_id}/keep", json={"choice": "keep_both", "faces_off": [0]})
     new = await _photo(conn, res.json()["photo_id"])
     assert new["ai_kind"] == "faces"
     with Image.open(resolve_stored_path(new["filepath"])) as im:
         kept = np.asarray(im.convert("RGB"))
-    assert abs(int(kept[a][0]) - GREY) <= 6 and kept[b][0] > 200  # A as it was, B sharpened.
+    kept_a, kept_b = _window(kept, a), _window(kept, b)
+    assert kept_a.max() - kept_a.min() <= 10 and kept_b.max() - kept_b.min() > 60  # A as it was, B sharpened.
     assert not staged.exists() and not restore_queue._extra_path(staged).exists()
     assert (await _job_row(conn, job_id))["result_info"] is None
 

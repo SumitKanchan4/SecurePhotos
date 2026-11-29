@@ -161,7 +161,8 @@ fn open_main_window(app: &tauri::App) -> tauri::Result<()> {
     let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
         return Ok(());
     };
-    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .additional_browser_args(&library::browser_args());
     let profile = library::webview_profile_dir(&library_dir());
     match std::fs::create_dir_all(&profile) {
         Ok(()) => builder = builder.data_directory(profile),

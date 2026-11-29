@@ -40,6 +40,20 @@ pub fn webview_profile_dir(library: &Path) -> PathBuf {
     library.join(WEBVIEW_FOLDER)
 }
 
+/// The browser cache's limit (T42): it held 325 MB of photos the engine serves from the library
+/// itself (a copy fetched again in a moment from this computer), and it lives on the drive.
+pub const BROWSER_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Arguments for the window's browser. Passing any replaces wry's defaults, so they are kept:
+/// no mini menu, PDF menu or SmartScreen (wry), and media that plays without a click (Stories'
+/// music, videos; wry's autoplay is on by default). Plus the cache limit (T42).
+pub fn browser_args() -> String {
+    format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disk-cache-size={}",
+        BROWSER_CACHE_BYTES
+    )
+}
+
 /// The argument that makes an update install into the folder the app runs from, so an update
 /// on any computer replaces the copy on the drive instead of adding one to that computer.
 /// NSIS reads `/D=` without quotes, and it must come last.

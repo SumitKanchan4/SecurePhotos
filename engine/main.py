@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from engine.config import settings
 from engine.database import run_migrations
 from engine.middleware import LocalIPCSecurityMiddleware
-from engine.api import health, system, photos, vault, stories, people, albums, creatives, trash, duplicates, videos, search, documents, auth, restore, computers
+from engine.api import health, system, photos, vault, stories, people, albums, creatives, trash, duplicates, videos, search, documents, auth, restore, computers, photo_sizes
 
 # Configure enterprise structured logging
 logging.basicConfig(
@@ -98,6 +98,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Old-photo improvements (H10): one job at a time on the CPU.
         from engine.services.restore_queue import start_worker as start_restore_worker
         start_restore_worker()
+        # T47: photos left waiting to be enlarged with AI when the app closed.
+        from engine.services import photo_size
+        photo_size.start_queue()
         # A2c: check every old-photo model once (skipped quickly when already verified), so the
         # viewer knows straight away which improvements need a download.
         from engine.services.ai_models import check_all_models
@@ -147,6 +150,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await stop_video_queue_worker()
     from engine.services.restore_queue import stop_worker as stop_restore_worker
     await stop_restore_worker()
+    from engine.services.photo_size import stop_queue
+    await stop_queue()
 
 
 def create_app() -> FastAPI:
@@ -193,6 +198,7 @@ def create_app() -> FastAPI:
     app.include_router(documents.router)
     app.include_router(restore.router)
     app.include_router(computers.router)
+    app.include_router(photo_sizes.router)  # T40
 
     return app
 

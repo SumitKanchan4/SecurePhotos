@@ -118,6 +118,26 @@ describe("buildActivity", () => {
     expect(buildActivity({ enhance: { ...enhance, total_count: 0, paused_reason: "other_computer" } }).headline).toBeNull();
   });
 
+  it("shows Optimize photos while it runs (owner, 2026-11-29: nothing showed)", () => {
+    const starting = buildActivity({ optimize: { running: true, done: 0, total: 0, freed_bytes: 0, photo_id: null } });
+    expect(starting.working[0]).toMatchObject({ kind: "optimize", title: "Optimizing photos", detail: "Finding photos to optimize", progress: null });
+    expect(starting.headline).toBe("Optimizing photos");
+    const m = buildActivity({ optimize: { running: true, done: 117, total: 470, freed_bytes: 1, photo_id: 303 } });
+    expect(m.working[0]).toMatchObject({ detail: "118 of 470 · back to their own size", progress: 25, photoId: 303 });
+    expect(m.headline).toBe("Optimizing photos · 353 items left");
+    expect(buildActivity({ optimize: { running: false, done: 470, total: 470, freed_bytes: 1 } }).headline).toBeNull();
+  });
+
+  it("T47: shows photos waiting to be enlarged with AI", () => {
+    const idle = { running: false, done: 0, total: 0, freed_bytes: 0 };
+    const enlarge = { running: true, photo_id: 304, done: 0, waiting: 3, failed: 0, made: 0, finished: [] };
+    const m = buildActivity({ optimize: { ...idle, enlarge } });
+    expect(m.working[0]).toMatchObject({ kind: "enlarge", title: "Enlarging with AI", detail: "3 photos in the queue, one at a time", photoId: 304 });
+    expect(m.headline).toBe("Enlarging with AI · 3 items left");
+    expect(buildActivity({ optimize: { ...idle, enlarge: { ...enlarge, waiting: 1 } } }).working[0]?.detail).toBe("1 photo");
+    expect(buildActivity({ optimize: { ...idle, enlarge: { ...enlarge, running: false, waiting: 0 } } }).headline).toBeNull();
+  });
+
   it("lists results waiting for a decision, and only finished work that needs the user", () => {
     const m = buildActivity({
       restore: report({

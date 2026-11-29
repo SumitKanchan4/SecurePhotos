@@ -3,16 +3,19 @@
  * back, People, Your year and Worth doing. Each tile is left out when it has nothing to show;
  * the words come from dashFormat.
  */
-import React, { useState } from "react";
-import { CalendarDays, Check, ChevronRight, ChevronsLeftRight, Copy, Film, ImagePlus, Play, Sparkles, Trash2, UserRound, Users } from "lucide-react";
-import { getApiUrl, getThumbnailUrl } from "../../services/api";
+import React, { useEffect, useState } from "react";
+import { CalendarDays, Check, ChevronRight, ChevronsLeftRight, Copy, Film, ImagePlus, Info, Loader2, Minimize2, Play, Sparkles, Trash2, UserRound, Users } from "lucide-react";
+import { apiFetch, getApiUrl, getThumbnailUrl } from "../../services/api";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import {
   broughtBackText,
   formatSize,
   monthBars,
   onThisDayText,
+  optimizeLine,
   plural,
   type Highlights,
+  type OptimizeSummary,
   type WorthJob,
 } from "./dashFormat";
 
@@ -258,8 +261,126 @@ const JOB_ICON: Record<WorthJob["key"], React.ReactNode> = {
   trash: <Trash2 size={18} />,
 };
 
-export const WorthDoing: React.FC<{ jobs: WorthJob[]; onOpen: (key: WorthJob["key"]) => void }> = ({ jobs, onOpen }) => {
-  const total = jobs.reduce((sum, j) => sum + j.bytes, 0);
+const OPTIMIZE_POLL_MS = 1500;
+
+/** T40 (owner, 2026-11-29): photos an older version enlarged go back to their own size. A card of
+ *  its own in Worth doing: the count, what it frees, an info button saying what it does, and the
+ *  button (after a question; it can't be undone, though no real detail is lost). */
+export const OptimizePhotosCard: React.FC<{ summary: OptimizeSummary | null | undefined; onChanged?: () => void }> = ({ summary, onChanged }) => {
+  const [live, setLive] = useState<OptimizeSummary | null | undefined>(summary);
+  const [about, setAbout] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => setLive(summary), [summary]);
+
+  // While it runs, follow it; when it ends, the Dashboard reloads (storage, the saved pill).
+  const running = Boolean(live?.running);
+  useEffect(() => {
+    if (!running) return;
+    let alive = true;
+    const timer = setInterval(async () => {
+      try {
+        const res = await apiFetch("/api/photo-size/optimize");
+        if (!res.ok || !alive) return;
+        const next: OptimizeSummary = await res.json();
+        setLive(next);
+        if (!next.running) onChanged?.();
+      } catch {
+        /* Tried again on the next tick. */
+      }
+    }, OPTIMIZE_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [running, onChanged]);
+
+  const start = async () => {
+    setStarting(true);
+    try {
+      const res = await apiFetch("/api/photo-size/optimize", { method: "POST" });
+      if (res.ok) setLive(await res.json());
+    } catch {
+      /* The card still shows the button; pressing again tries again. */
+    } finally {
+      setStarting(false);
+      setAsking(false);
+    }
+  };
+
+  const todo = live && !live.running && live.count > 0 && live.frees_bytes > 0;
+  // Not known (still checking, or the engine didn't answer): neither a number nor "All good".
+  const state = live === undefined ? "checking" : live === null ? "off" : running || todo ? "free" : "good";
+  return (
+    <article className={`dash-job is-card is-${state}`} aria-labelledby="dash-optimize-title">
+      <span className="dash-job-top">
+        <span className="dash-job-icon" aria-hidden="true">
+          <Minimize2 size={18} />
+        </span>
+        <span className="dash-job-title" id="dash-optimize-title">
+          Optimize photos
+        </span>
+        <span className="dash-spacer" />
+        <button
+          type="button"
+          className="dash-job-info"
+          aria-label="What does Optimize photos do?"
+          aria-expanded={about}
+          onClick={() => setAbout((v) => !v)}
+        >
+          <Info size={16} />
+        </button>
+      </span>
+      {about && (
+        <p className="dash-job-about">
+          Older versions of SecurePhotos enlarged photos to 4K or 8K. That made the files bigger but added no real detail.
+          Optimizing brings each one back to the size it was imported at. Photos you sized yourself, in their details, stay as they are.
+        </p>
+      )}
+      <span className="dash-muted">{optimizeLine(live)}</span>
+      <span className="dash-job-foot">
+        {running ? (
+          <span className="dash-job-gain">{formatSize(live?.freed_bytes ?? 0)}</span>
+        ) : todo ? (
+          <span className="dash-job-gain">{formatSize(live.frees_bytes)}</span>
+        ) : state === "good" ? (
+          <span className="dash-job-gain is-good">
+            <Check size={22} strokeWidth={3} aria-hidden="true" />
+            All good
+          </span>
+        ) : (
+          <span className="dash-job-gain is-quiet" aria-hidden="true">
+            –
+          </span>
+        )}
+        {(todo || running) && (
+          <button type="button" className="dash-btn dash-btn-small dash-btn-primary" disabled={running || starting} onClick={() => setAsking(true)}>
+            {(running || starting) && <Loader2 size={13} className="spin" />}
+            {running ? "Optimizing" : "Optimize…"}
+          </button>
+        )}
+      </span>
+      {asking && live && (
+        <ConfirmDialog
+          title={`Optimize ${plural(live.count, "photo")}?`}
+          message={`Each one goes back to the size it was imported at, which frees about ${formatSize(live.frees_bytes)}. Enlarging them added no real detail, so nothing real is lost. This can't be undone.`}
+          confirmLabel="Optimize"
+          busy={starting}
+          onConfirm={() => void start()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </article>
+  );
+};
+
+export const WorthDoing: React.FC<{ jobs: WorthJob[]; onOpen: (key: WorthJob["key"]) => void; extra?: React.ReactNode; extraBytes?: number }> = ({
+  jobs,
+  onOpen,
+  extra,
+  extraBytes = 0,
+}) => {
+  const total = jobs.reduce((sum, j) => sum + j.bytes, 0) + extraBytes;
   const known = jobs.every((j) => j.state !== "checking");
   return (
     <section className="dash-worth" aria-labelledby="dash-worth">
@@ -305,6 +426,7 @@ export const WorthDoing: React.FC<{ jobs: WorthJob[]; onOpen: (key: WorthJob["ke
             )}
           </button>
         ))}
+        {extra}
       </div>
     </section>
   );

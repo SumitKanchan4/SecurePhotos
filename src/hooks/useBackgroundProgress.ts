@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ImportProgressState, OptimizationProgress, VideoOptimizationProgress } from "../types";
-import type { PreparingProgress, RestoreJobsReport } from "../components/activity/activityFormat";
+import type { EnlargeMade, OptimizeProgress, PreparingProgress, RestoreJobsReport } from "../components/activity/activityFormat";
 import { apiFetch } from "../services/api";
 
 interface BackgroundProgressHandlers {
@@ -13,6 +13,8 @@ interface BackgroundProgressHandlers {
   onPhotoEnhanced: (photoId: number) => void;
   /** A batch of enhancement, video preparation or import ended. */
   onBatchFinished: () => void;
+  /** T47: photos the AI enlarging queue just made, and how many it couldn't make. */
+  onPhotosEnlarged?: (made: EnlargeMade[], failed: number) => void;
 }
 
 export function useBackgroundProgress(onEvents: BackgroundProgressHandlers) {
@@ -21,6 +23,7 @@ export function useBackgroundProgress(onEvents: BackgroundProgressHandlers) {
   const [importProgress, setImportProgress] = useState<ImportProgressState | null>(null);
   const [restoreJobs, setRestoreJobs] = useState<RestoreJobsReport | null>(null);
   const [preparing, setPreparing] = useState<PreparingProgress | null>(null);
+  const [optimize, setOptimize] = useState<OptimizeProgress | null>(null);
   const handlers = useRef(onEvents);
   handlers.current = onEvents;
 
@@ -31,16 +34,41 @@ export function useBackgroundProgress(onEvents: BackgroundProgressHandlers) {
     let lastPhotoCompletedCount = 0;
     let lastKeptCount = -1;
     let wasPreparing = false;
+    let wasOptimizing = false;
+    // T47: the last photo the AI queue made that was reported (-1: not polled yet).
+    let lastMade = -1;
+    let lastFailed = 0;
 
     const interval = setInterval(async () => {
       try {
-        const [photoRes, videoRes, importRes, restoreRes, preparingRes] = await Promise.all([
+        const [photoRes, videoRes, importRes, restoreRes, preparingRes, optimizeRes] = await Promise.all([
           apiFetch("/api/photos/optimization-progress").catch(() => null),
           apiFetch("/api/videos/optimization-progress").catch(() => null),
           apiFetch("/api/photos/import-progress").catch(() => null),
           apiFetch("/api/restore/jobs").catch(() => null),
           apiFetch("/api/photos/preparing").catch(() => null),
+          apiFetch("/api/photo-size/progress").catch(() => null),
         ]);
+
+        // T40: Optimize photos (Dashboard). When it ends, photo sizes changed: reload once.
+        if (optimizeRes && optimizeRes.ok) {
+          const opt: OptimizeProgress = await optimizeRes.json();
+          const known = Boolean(opt && typeof opt.running === "boolean");
+          setOptimize(known ? opt : null);
+          if (wasOptimizing && known && !opt.running) handlers.current.onBatchFinished();
+          wasOptimizing = known && opt.running;
+          // T47: a photo queued for AI enlarging is ready (said once; the library reloads).
+          const enlarge = known ? opt.enlarge : undefined;
+          if (enlarge && Array.isArray(enlarge.finished)) {
+            if (lastMade >= 0 && (enlarge.made > lastMade || enlarge.failed > lastFailed)) {
+              const fresh = enlarge.finished.filter((m) => m.n > lastMade);
+              handlers.current.onPhotosEnlarged?.(fresh, Math.max(enlarge.failed - lastFailed, 0));
+              handlers.current.onBatchFinished();
+            }
+            lastMade = enlarge.made;
+            lastFailed = enlarge.failed;
+          }
+        }
 
         // After-import process (P1): reading text and finding faces. When a run ends, People,
         // Documents and search have new results, so the library reloads once.
@@ -110,5 +138,5 @@ export function useBackgroundProgress(onEvents: BackgroundProgressHandlers) {
     return () => clearInterval(interval);
   }, []);
 
-  return { optimizationProgress, videoProgress, importProgress, restoreJobs, preparing };
+  return { optimizationProgress, videoProgress, importProgress, restoreJobs, preparing, optimize };
 }

@@ -6,7 +6,9 @@ Recipe approved by the owner on their own photos in A0 (2026-11-16):
    (eyes, nose, mouth corners). Faces narrower than 24 px are left alone.
 2. Line each face up with GFPGAN's 512 px template (similarity transform), run GFPGAN.
 3. Paste the result back with a feathered mask at **80%**, so skin texture and the photo's
-   grain survive and nothing looks pasted on.
+   grain survive and nothing looks pasted on. Since T43 (owner, 2026-11-29) only the restored
+   face's fine detail is used: skin tone and light come from the photo, and half of its own
+   grain is put back, so a face is clearer without turning brighter or waxy.
 
 **Identity check** (owner request): each restored face is compared with the original by SFace
 (the app's face recogniser). A face that no longer looks like the same person is left as it
@@ -120,15 +122,17 @@ def _region(M: np.ndarray, shape: Sequence[int]):
     return max(0, x0), max(0, y0), min(w, x1), min(h, y1), inv
 
 
-def _back(square: np.ndarray, M: np.ndarray, shape: Sequence[int]):
-    """Warps a 512 px square (face or mask) back onto its region of the photo."""
+def _back(square: np.ndarray, M: np.ndarray, shape: Sequence[int], extend_edges: bool = False):
+    """Warps a 512 px square (face or mask) back onto its region of the photo. ``extend_edges``
+    repeats the face's edge pixels past it instead of black, so blurring it (T43) adds no dark rim."""
     cv2 = _cv2()
     x0, y0, x1, y1, inv = _region(M, shape)
     if x1 <= x0 or y1 <= y0:
         return None
     shifted = inv.copy()
     shifted[:, 2] -= (x0, y0)
-    out = cv2.warpAffine(square, shifted, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    border = cv2.BORDER_REPLICATE if extend_edges else cv2.BORDER_CONSTANT
+    out = cv2.warpAffine(square, shifted, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR, borderMode=border, borderValue=0)
     return (x0, y0, x1, y1), out
 
 
@@ -156,15 +160,38 @@ def strength_for(similarity: Optional[float]) -> float:
     return STRENGTH if similarity is not None and similarity >= LIKENESS_KEEP else 0.0
 
 
-def _paste(image: np.ndarray, restored: np.ndarray, M: np.ndarray, strength: float, mask512: np.ndarray) -> None:
-    """In place: image = image * (1 - m) + restored * m, inside the face's region only."""
-    face = _back(restored, M, image.shape)
+# T43 (owner, 2026-11-29): sharpened faces kept the photo's sharpness but lost its skin tone and
+# texture (brighter, smoother, "lost the originality"). The restored face now gives only its fine
+# detail; the colour and light at the scale of the face come from the photo itself, and part of
+# the photo's own fine grain goes back on top.
+TONE_SIGMA_PER_FACE = 1 / 20   # Colour and light: features smaller than about a twentieth of the face.
+TEXTURE_SIGMA = 1.0            # The photo's finest grain (pores, film grain) ...
+TEXTURE_KEEP = 0.5             # ... half of it is put back.
+
+
+def _keep_tone_and_texture(region: np.ndarray, pixels: np.ndarray, M: np.ndarray) -> np.ndarray:
+    """The restored face with the photo's own skin tone, light and part of its grain (T43)."""
+    cv2 = _cv2()
+    face_px = SIZE / max(float(np.sqrt(abs(np.linalg.det(M[:, :2])))), 1e-6)  # Face width in photo pixels.
+    sigma = max(1.5, face_px * TONE_SIGMA_PER_FACE)
+    tone = cv2.GaussianBlur(region, (0, 0), sigma)
+    detail = pixels - cv2.GaussianBlur(pixels, (0, 0), sigma)
+    grain = region - cv2.GaussianBlur(region, (0, 0), TEXTURE_SIGMA)
+    return tone + detail + TEXTURE_KEEP * grain
+
+
+def _paste(image: np.ndarray, restored: np.ndarray, M: np.ndarray, strength: float, mask512: np.ndarray, source: np.ndarray) -> None:
+    """In place: image = image * (1 - m) + face * m, inside the face's region only, where face is
+    the restored face with the tone and texture of ``source``, the photo before any face was
+    pasted (:func:`_keep_tone_and_texture`), so a face doesn't depend on its neighbours'."""
+    face = _back(restored, M, image.shape, extend_edges=True)
     mask = _back(mask512, M, image.shape)
     if face is None or mask is None:
         return
     (x0, y0, x1, y1), pixels = face
     m = mask[1][:, :, None] * strength
     region = image[y0:y1, x0:x1].astype(np.float32)
+    pixels = _keep_tone_and_texture(source[y0:y1, x0:x1].astype(np.float32), pixels.astype(np.float32), M)
     image[y0:y1, x0:x1] = (region * (1 - m) + pixels * m).round().clip(0, 255).astype(np.uint8)
 
 
@@ -198,12 +225,12 @@ def sharpen_faces(
             restored = _gfpgan(session, crop).round().astype(np.uint8).astype(np.float32)
             # Measure the likeness on the face pasted at full strength, then choose the touch.
             trial = rgb.copy()
-            _paste(trial, restored, M, 1.0, mask512)
+            _paste(trial, restored, M, 1.0, mask512, rgb)
             similarity = likeness(rgb, trial, face)
             del trial
             strength = strength_for(similarity)
             if strength > 0:
-                _paste(out, restored, M, strength, mask512)
+                _paste(out, restored, M, strength, mask512, rgb)
             crops.append(restored.astype(np.uint8))
             records.append({
                 "landmarks": [[float(x), float(y)] for x, y in face[4:14].reshape(5, 2)],  # Full precision: compose() must match.
@@ -225,7 +252,7 @@ def compose(base: np.ndarray, records: List[Dict[str, Any]], crops: List[np.ndar
         if i in skip or record["strength"] <= 0:
             continue
         M = _matrix(np.asarray(record["landmarks"], np.float32))
-        _paste(out, crop.astype(np.float32), M, float(record["strength"]), mask512)
+        _paste(out, crop.astype(np.float32), M, float(record["strength"]), mask512, base)
     return out
 
 

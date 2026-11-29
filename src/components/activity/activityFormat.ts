@@ -28,7 +28,40 @@ export interface RestoreJobsReport {
   choices_total?: number;
 }
 
-export type ActivityKind = "colour" | "fade" | "faces" | "scratches" | "import" | "enhance" | "video" | "models" | "prepare";
+export type ActivityKind = "colour" | "fade" | "faces" | "scratches" | "import" | "enhance" | "video" | "models" | "prepare" | "optimize" | "enlarge";
+
+/** T47: a photo the AI enlarging queue made (``n`` counts them since the engine started). */
+export interface EnlargeMade {
+  n: number;
+  photo_id: number;
+  size: string;
+  width: number;
+  height: number;
+  ai: boolean;
+}
+
+/** T47: one photo's 2K / 4K / 8K enlarged with AI, one at a time. ``waiting`` counts the photo
+ *  being made too. */
+export interface EnlargeProgress {
+  running: boolean;
+  photo_id?: number | null;
+  done: number;
+  waiting: number;
+  failed: number;
+  made: number;
+  finished: EnlargeMade[];
+}
+
+/** T40: Optimize photos (Dashboard) while it runs, from /api/photo-size/progress; the AI
+ *  enlarging queue (T47) comes with it. */
+export interface OptimizeProgress {
+  running: boolean;
+  done: number;
+  total: number;
+  freed_bytes: number;
+  photo_id?: number | null;
+  enlarge?: EnlargeProgress;
+}
 
 export interface ActivityItem {
   key: string;
@@ -112,6 +145,7 @@ export interface ActivityInput {
   video?: VideoOptimizationProgress | null;
   importing?: ImportProgressState | null;
   preparing?: PreparingProgress | null;
+  optimize?: OptimizeProgress | null;
 }
 
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -147,7 +181,7 @@ const PAUSED_NOTE: Record<string, string> = {
   other_computer: " · waiting for one of your other computers",
 };
 
-export function buildActivity({ restore, enhance, video, importing, preparing }: ActivityInput): ActivityModel {
+export function buildActivity({ restore, enhance, video, importing, preparing, optimize }: ActivityInput): ActivityModel {
   const working: ActivityItem[] = [];
   const waiting: ActivityItem[] = [];
   let remaining = 0;
@@ -237,6 +271,37 @@ export function buildActivity({ restore, enhance, video, importing, preparing }:
     if (left > 1) {
       waiting.push({ key: "enhance-waiting", kind: "enhance", title: "Photos to enhance", detail: plural(left - 1, "photo"), progress: null, count: left - 1 });
     }
+  }
+
+  // Optimize photos (owner, 2026-11-29: nothing showed while it ran). Counted from the start,
+  // before it knows how many there are.
+  if (optimize?.running) {
+    const left = Math.max(optimize.total - optimize.done, 0);
+    working.push({
+      key: "optimize",
+      kind: "optimize",
+      title: "Optimizing photos",
+      detail: optimize.total
+        ? `${Math.min(optimize.done + 1, optimize.total).toLocaleString()} of ${optimize.total.toLocaleString()} · back to their own size`
+        : "Finding photos to optimize",
+      progress: optimize.total ? Math.round((optimize.done / optimize.total) * 100) : null,
+      photoId: optimize.photo_id ?? undefined,
+    });
+    remaining += Math.max(left, 1);
+  }
+
+  // T47: photos given 2K / 4K / 8K in their details, enlarged with AI one at a time.
+  const enlarge = optimize?.enlarge;
+  if (enlarge?.running && enlarge.waiting > 0) {
+    working.push({
+      key: "enlarge",
+      kind: "enlarge",
+      title: "Enlarging with AI",
+      detail: enlarge.waiting > 1 ? `${plural(enlarge.waiting, "photo")} in the queue, one at a time` : "1 photo",
+      progress: null,
+      photoId: enlarge.photo_id ?? undefined,
+    });
+    remaining += enlarge.waiting;
   }
 
   const ready = (restore?.review ?? []).map((job) => ({

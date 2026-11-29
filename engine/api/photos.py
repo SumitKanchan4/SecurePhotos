@@ -4,7 +4,7 @@ import time
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -395,13 +395,16 @@ async def run_background_optimization():
 
 
 # Ready for 8K: everything earlier in the after-import process is done for this photo.
+# T40: automatic old-photo fixes now wait for this step (clean first, then fix: "Fix faded
+# colours" would make compression blocks stronger), so only a job the user asked for holds it.
 ENHANCE_READY = """
     (mime_type IS NULL OR mime_type NOT LIKE 'video/%')
     AND is_optimized = 0 AND trashed_at IS NULL AND is_encrypted = 0
     AND ocr_text IS NOT NULL
     AND (faces_scanned = 1 OR COALESCE(is_document, 0) = 1)
     AND (restore_checked = 1 OR derived_from_id IS NOT NULL)
-    AND NOT EXISTS (SELECT 1 FROM restore_jobs j WHERE j.photo_id = photos.id AND j.status IN ('queued', 'working', 'review'))
+    AND NOT EXISTS (SELECT 1 FROM restore_jobs j WHERE j.photo_id = photos.id AND j.origin = 'manual'
+                    AND j.status IN ('queued', 'working', 'review'))
 """
 
 
@@ -474,12 +477,18 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
             quality = enhancement_service.slider_to_avif_quality(
                 app_settings.get("quality_crf", enhancement_service.DEFAULT_QUALITY_SLIDER)
             )
+            long_edge = enhancement_service.photo_size_to_long_edge(app_settings.get("photo_resolution"))
+            # T40: under Auto an AVIF (an improved copy) has nothing to clean or resize; encoding
+            # it again would only lose a little quality.
+            if long_edge == enhancement_service.AUTO and source.suffix.lower() == ".avif":
+                await _mark_optimized_without_change(photo_id)
+                return
             optimization_state["item_progress"] = 30
             result = await asyncio.to_thread(
                 enhancement_service.enhance_to_avif,
                 source,
                 quality,
-                enhancement_service.photo_size_to_long_edge(app_settings.get("photo_resolution")),
+                long_edge,
                 bool(app_settings.get("photo_enlarge_ai", False)),  # T31b
             )
             optimization_state["item_progress"] = 80
@@ -494,7 +503,7 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
                         original_file_size = COALESCE(original_file_size, file_size),
                         original_file_hash = COALESCE(original_file_hash, file_hash),
                         file_hash = ?, file_size = ?, width = ?, height = ?,
-                        is_optimized = 1, is_enhanced = 1, preview_path = NULL
+                        is_optimized = 1, is_enhanced = 1, preview_path = NULL, size_ai = ?
                     WHERE id = ?;
                     """,
                     (
@@ -505,6 +514,7 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
                         result.size,
                         result.width,
                         result.height,
+                        1 if getattr(result, "ai", False) else 0,  # T47
                         photo_id,
                     ),
                 )
@@ -829,6 +839,15 @@ class PhotoContextResponse(BaseModel):
     albums: List[ContextAlbum]
     imported_at: Optional[str] = None
     copied_into_library: bool = False
+    # T40: the details panel's size choice (Own size / 2K / 4K / 8K).
+    width: Optional[int] = None
+    height: Optional[int] = None
+    original_width: Optional[int] = None
+    original_height: Optional[int] = None
+    size_choice: Optional[str] = None
+    # T47: a size waiting in the AI enlarging queue; the size now was made with AI.
+    size_queued: Optional[str] = None
+    size_ai: bool = False
 
 
 @router.get("/{photo_id}/context", response_model=PhotoContextResponse, status_code=status.HTTP_200_OK)
@@ -840,7 +859,8 @@ async def get_photo_context(photo_id: int) -> PhotoContextResponse:
     conn = await get_db_connection()
     try:
         async with conn.execute(
-            "SELECT created_at, is_managed FROM photos WHERE id = ? AND is_encrypted = 0 AND trashed_at IS NULL;",
+            """SELECT created_at, is_managed, width, height, original_width, original_height, size_choice, size_queued, size_ai
+               FROM photos WHERE id = ? AND is_encrypted = 0 AND trashed_at IS NULL;""",
             (photo_id,),
         ) as cursor:
             photo = await cursor.fetchone()
@@ -876,6 +896,13 @@ async def get_photo_context(photo_id: int) -> PhotoContextResponse:
         albums=albums,
         imported_at=photo["created_at"],
         copied_into_library=bool(photo["is_managed"]),
+        width=photo["width"],
+        height=photo["height"],
+        original_width=photo["original_width"],
+        original_height=photo["original_height"],
+        size_choice=photo["size_choice"],
+        size_queued=photo["size_queued"],
+        size_ai=bool(photo["size_ai"]),
     )
 
 
@@ -964,7 +991,7 @@ async def ensure_display_preview(photo_id: int, stored_path: Optional[str], file
 
 
 @router.get("/{photo_id}/preview")
-async def get_photo_preview(photo_id: int):
+async def get_photo_preview(photo_id: int, request: Request):
     """Streams the display image for Lightbox rendering.
 
     If an explicit preview file exists, streams it. Otherwise, serves the in-place
@@ -1013,19 +1040,28 @@ async def get_photo_preview(photo_id: int):
     else:
         mime = row["mime_type"] or "image/jpeg"
 
-    return FileResponse(
-        str(preview_file),
-        media_type=mime,
-        headers={"Cache-Control": "public, max-age=86400"}
-    )
+    return _checked_file(request, preview_file, mime, row["file_hash"], "p")
+
+
+def _checked_file(request: Request, path: Path, mime: str, file_hash: Optional[str], kind: str) -> Response:
+    """The viewer's image, which the browser keeps but checks each time (T47): a size change or the
+    AI enlarging queue writes a new file for the same address. Unchanged (same file hash) answers
+    304 at once, without the file."""
+    headers = {"Cache-Control": "no-cache"}
+    if file_hash:
+        etag = f'"{file_hash[:32]}-{kind}"'
+        headers["ETag"] = etag
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+    return FileResponse(str(path), media_type=mime, headers=headers)
 
 
 @router.get("/{photo_id}/original")
-async def get_photo_original(photo_id: int):
+async def get_photo_original(photo_id: int, request: Request):
     """Streams the pristine, unenhanced original photo for Before/After comparison."""
     conn = await get_db_connection()
     try:
-        async with conn.execute("SELECT filepath, mime_type, is_encrypted FROM photos WHERE id = ?;", (photo_id,)) as cursor:
+        async with conn.execute("SELECT filepath, mime_type, is_encrypted, file_hash FROM photos WHERE id = ?;", (photo_id,)) as cursor:
             row = await cursor.fetchone()
     finally:
         await conn.close()
@@ -1040,12 +1076,7 @@ async def get_photo_original(photo_id: int):
     if not src_file.exists():
         raise HTTPException(status_code=404, detail="Original photo file missing on disk")
 
-    mime = row["mime_type"] or "image/jpeg"
-    return FileResponse(
-        str(src_file),
-        media_type=mime,
-        headers={"Cache-Control": "public, max-age=86400"}
-    )
+    return _checked_file(request, src_file, row["mime_type"] or "image/jpeg", row["file_hash"], "o")
 
 
 # T28: the long edge of a print-ready copy (8K: 7680 px, about 65 x 43 cm at 300 DPI).
