@@ -13,10 +13,13 @@ import {
   Check,
   Disc3,
   Bookmark,
-  Trash2
+  Trash2,
+  Download,
+  Loader2
 } from "lucide-react";
 import { StoryModel, MusicTrackItem } from "../types";
 import { apiFetch, getApiUrl } from "../services/api";
+import { useStoryVideo } from "./stories/useStoryVideo";
 import { humanName } from "../utils/displayName";
 
 interface StoryPlayerModalProps {
@@ -311,6 +314,9 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
       setIsLoading(false);
     }
   }, []);
+
+  // T52: the story as a video with its music, saved to the Downloads folder.
+  const storyVideo = useStoryVideo(story?.id, story?.title ?? "Story");
 
   const handleToggleSave = async () => {
     if (!story) return;
@@ -877,6 +883,32 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
             }}
           >
             {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+
+          {/* Download as a video with its music (T52) */}
+          <button
+            onClick={storyVideo.start}
+            disabled={storyVideo.busy || !story}
+            className="clickable"
+            title="Download this story as a video with its music"
+            aria-label={storyVideo.label}
+            style={{
+              background: "rgba(0, 0, 0, 0.55)",
+              backdropFilter: "blur(16px)",
+              border: "1px solid rgba(255, 255, 255, 0.15)",
+              color: "#ffffff",
+              padding: "5px 12px",
+              borderRadius: "var(--radius-full)",
+              fontSize: "11px",
+              fontWeight: 700,
+              cursor: storyVideo.busy ? "default" : "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "5px",
+            }}
+          >
+            {storyVideo.busy ? <Loader2 size={12} className="spin" /> : <Download size={12} />}
+            <span>{storyVideo.label}</span>
           </button>
 
           {/* Save Story Bookmark Toggle */}

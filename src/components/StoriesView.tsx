@@ -6,13 +6,14 @@
  * first ones. Music for stories lives in Settings → Music (one icon away).
  */
 import React, { useCallback, useEffect, useState } from "react";
-import { Bookmark, BookmarkCheck, Loader2, Music, Play, Sparkles, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, Download, Loader2, Music, Play, Sparkles, X } from "lucide-react";
 import type { PhotoItem, StoryModel, SuggestedCollage } from "../types";
 import type { NavTab } from "../store/useAppStore";
 import { useAppStore } from "../store/useAppStore";
 import { apiFetch, getThumbnailUrl } from "../services/api";
 import { collageRows, plural, storyKind, storyMeta } from "./stories/storiesFormat";
 import { CollagePreview } from "./CollagePreview";
+import { useStoryVideo } from "./stories/useStoryVideo";
 
 /** Collage ideas shown at first; a big library can have over a hundred. */
 const COLLAGES_FIRST = 6;
@@ -49,6 +50,23 @@ const StoryCard: React.FC<{
       </button>
       <span className="sto-card-actions">{actions}</span>
     </div>
+  );
+};
+
+/** "Download video" on a saved story's card (T52): a spinner while the video is made. */
+const StoryVideoAction: React.FC<{ story: StoryModel }> = ({ story }) => {
+  const { start, busy, label } = useStoryVideo(story.id, story.title);
+  return (
+    <button
+      type="button"
+      className={busy ? "sto-action is-busy" : "sto-action"}
+      aria-label={busy ? `${label}: ${story.title}` : `Download ${story.title} as a video`}
+      title={busy ? label : "Download as a video with its music"}
+      disabled={busy}
+      onClick={start}
+    >
+      {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+    </button>
   );
 };
 
@@ -361,6 +379,8 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                 story={story}
                 onPlay={() => onPlayStory(story.id)}
                 actions={
+                  <>
+                  <StoryVideoAction story={story} />
                   <button
                     type="button"
                     className="sto-action is-on"
@@ -370,6 +390,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                   >
                     <BookmarkCheck size={14} />
                   </button>
+                  </>
                 }
               />
             ))}
