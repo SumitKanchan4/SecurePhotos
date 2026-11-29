@@ -22,6 +22,9 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **Old photos are cleaned before they are fixed,** so fixing colours doesn't bring out compression blocks.
 - **"Keep both" shows both photos in your library,** side by side, original first. Before, the original was hidden behind the improved photo. Deleting one of them leaves the other. Photos you kept both of earlier show both too. Stories still show each photo once.
 
+### Collages
+- **See a collage before you save it.** Collage ideas in Stories have a Preview button (or click the collage), and Create Collage has one too: the collage opens full screen exactly as it will be saved, with Save right there. Click it to see it at its real size. Nothing is added to your library until you save.
+
 ### Zoom like Windows Photos
 - Zooming uses the whole viewer, not just the photo's frame. The mouse wheel and double-click zoom towards the mouse, dragging stops at the photo's edges, and the percentage is of the photo's real pixels (100% = actual size).
 

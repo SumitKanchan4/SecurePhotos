@@ -505,3 +505,43 @@ def test_every_collage_cell_holds_a_photo():
         for left, top, right, bottom in boxes:
             rights[top] = max(rights.get(top, 0), right)
         assert all(3840 - 24 - r < 10 for r in rights.values()), (n, rights)
+
+
+async def test_a_collage_can_be_seen_before_it_is_saved():
+    """Owner, 2026-11-29: a collage couldn't be seen in the viewer until it was saved. The preview is
+    the collage Save would make, sent as an image; nothing is written or added to the library."""
+    import io
+
+    await run_migrations()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        ids = [
+            await create_collage_test_photo(tmp_path, "pre_1.jpg", (200, 40, 40), "2026-09-01 10:00:00"),
+            await create_collage_test_photo(tmp_path, "pre_2.jpg", (40, 40, 200), "2026-09-01 11:00:00"),
+        ]
+        conn = await get_db_connection()
+        async with conn.execute("SELECT COUNT(*) FROM photos;") as cur:
+            photos_before = (await cur.fetchone())[0]
+        await conn.close()
+        files_before = sorted(settings.collages_dir.rglob("*")) if settings.collages_dir.exists() else []
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                res = await client.post("/api/creatives/preview", json={"photo_ids": ids, "layout": "hero_grid"})
+                assert res.status_code == 200
+                assert res.headers["content-type"] == "image/jpeg" and res.headers["cache-control"] == "no-store"
+                with Image.open(io.BytesIO(res.content)) as shown:
+                    assert shown.size == (3840, 2160)
+                    left, right = shown.getpixel((800, 1080)), shown.getpixel((3000, 1080))
+                # The same picture Save makes: the first photo on the left (red), the second on the right (blue).
+                assert left[0] > 150 and right[2] > 150
+                assert (await client.post("/api/creatives/preview", json={"photo_ids": ids[:1]})).status_code == 400
+            conn = await get_db_connection()
+            async with conn.execute("SELECT COUNT(*) FROM photos;") as cur:
+                assert (await cur.fetchone())[0] == photos_before
+            await conn.close()
+            assert (sorted(settings.collages_dir.rglob("*")) if settings.collages_dir.exists() else []) == files_before
+        finally:
+            conn = await get_db_connection()
+            await conn.execute(f"DELETE FROM photos WHERE id IN ({','.join('?' * len(ids))});", ids)
+            await conn.commit()
+            await conn.close()

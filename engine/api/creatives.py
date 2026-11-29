@@ -2,9 +2,11 @@
 
 import asyncio
 import datetime
+import io
 import logging
-from typing import List, Optional
-from fastapi import APIRouter, HTTPException, status
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from engine.config import settings
@@ -40,6 +42,12 @@ class SaveCollageSuggestionRequest(BaseModel):
     date_mode: Optional[str] = Field(default="smart", description="Dating mode: 'smart' (default), 'now', or 'event'")
 
 
+class CollagePreviewRequest(BaseModel):
+    """Payload for looking at a collage before it is saved."""
+    photo_ids: List[int] = Field(..., description="List of 2 to 9 photo IDs to include in the collage")
+    layout: str = Field(default="mosaic", description="Layout mode: 'mosaic' | 'hero_grid' | 'treemap'")
+
+
 class CollageResponse(BaseModel):
     """Response payload after successful collage creation and library ingestion."""
     status: str
@@ -58,24 +66,8 @@ async def render_and_persist_collage(
     custom_date: Optional[str] = None,
 ) -> CollageResponse:
     """Core logic to composite a 4K UHD collage, save to settings.collages_dir, and ingest into library."""
-    if len(photo_ids) < 2:
-        raise HTTPException(status_code=400, detail="A collage requires at least 2 photos.")
-    if len(photo_ids) > 9:
-        raise HTTPException(status_code=400, detail="A collage cannot exceed 9 photos.")
-
     # 1. Fetch source photo paths and taken_at in preserved selection order
-    placeholders = ",".join("?" for _ in photo_ids)
-    query = f"SELECT id, filepath, taken_at FROM photos WHERE id IN ({placeholders}) AND trashed_at IS NULL;"
-    async with conn.execute(query, photo_ids) as cursor:
-        rows = await cursor.fetchall()
-
-    rows_by_id = {r["id"]: r for r in rows if r["filepath"]}
-    # Stored paths are relative to the library folder, not the engine's working folder.
-    resolved = {pid: resolve_stored_path(rows_by_id[pid]["filepath"]) for pid in photo_ids if pid in rows_by_id}
-    photo_paths = [path for path in (resolved.get(pid) for pid in photo_ids) if path]
-
-    if len(photo_paths) < 2:
-        raise HTTPException(status_code=400, detail="At least 2 valid source photo files on disk are required.")
+    photo_paths, rows_by_id = await _collage_sources(conn, photo_ids)
 
     # Extract parsed datetimes for dating determination
     source_dates: List[datetime.datetime] = []
@@ -163,6 +155,48 @@ async def render_and_persist_collage(
         filename=filename,
         taken_at=taken_at_db_str,
     )
+
+
+async def _collage_sources(conn, photo_ids: List[int]) -> Tuple[List[Path], Dict[int, Any]]:
+    """The collage's photo files in the order chosen, and their rows (2 to 9 photos, not in Trash)."""
+    if len(photo_ids) < 2:
+        raise HTTPException(status_code=400, detail="A collage requires at least 2 photos.")
+    if len(photo_ids) > 9:
+        raise HTTPException(status_code=400, detail="A collage cannot exceed 9 photos.")
+    placeholders = ",".join("?" for _ in photo_ids)
+    query = f"SELECT id, filepath, taken_at FROM photos WHERE id IN ({placeholders}) AND trashed_at IS NULL;"
+    async with conn.execute(query, photo_ids) as cursor:
+        rows = await cursor.fetchall()
+
+    rows_by_id = {r["id"]: r for r in rows if r["filepath"]}
+    # Stored paths are relative to the library folder, not the engine's working folder.
+    resolved = {pid: resolve_stored_path(rows_by_id[pid]["filepath"]) for pid in photo_ids if pid in rows_by_id}
+    photo_paths = [path for path in (resolved.get(pid) for pid in photo_ids) if path]
+
+    if len(photo_paths) < 2:
+        raise HTTPException(status_code=400, detail="At least 2 valid source photo files on disk are required.")
+    return photo_paths, rows_by_id
+
+
+def _preview_jpeg(canvas) -> bytes:
+    buffer = io.BytesIO()
+    canvas.save(buffer, "JPEG", quality=90)
+    return buffer.getvalue()
+
+
+@router.post("/preview")
+async def preview_collage(payload: CollagePreviewRequest) -> Response:
+    """The collage exactly as Save would make it, to look at first (owner, 2026-11-29: a collage
+    couldn't be seen in the viewer until it was saved). Made in memory and sent as a JPEG: nothing
+    is written to disk or added to the library."""
+    conn = await get_db_connection()
+    try:
+        photo_paths, _ = await _collage_sources(conn, payload.photo_ids)
+    finally:
+        await conn.close()
+    canvas = await asyncio.to_thread(render_collage, photo_paths, layout=payload.layout, canvas_width=3840, canvas_height=2160)
+    data = await asyncio.to_thread(_preview_jpeg, canvas)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/collage", response_model=CollageResponse, status_code=status.HTTP_201_CREATED)

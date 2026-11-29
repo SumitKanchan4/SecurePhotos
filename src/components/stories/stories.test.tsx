@@ -225,6 +225,37 @@ describe("StoriesView", () => {
 });
 
 describe("StoriesView collage ideas", () => {
+  it("shows a collage full screen before it is saved, and saves it from there (owner, 2026-11-29)", async () => {
+    mockEngine({
+      "GET /api/stories?ephemeral_only=true": [],
+      "GET /api/stories?saved_only=true": [],
+      "GET /api/creatives/suggestions": { suggestions: [IDEA] },
+      "POST /api/creatives/preview": {},
+      "POST /api/creatives/suggestions/save": { photo_id: 99 },
+    });
+    const made = vi.fn(() => "blob:collage");
+    const freed = vi.fn();
+    Object.assign(URL, { createObjectURL: made, revokeObjectURL: freed });
+    render(<StoriesView onPlayStory={vi.fn()} onNavigate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    const shown = await screen.findByRole("dialog", { name: "Collage: Goa sunsets" });
+    expect(await within(shown).findByRole("img", { name: "Collage: Goa sunsets" })).toHaveAttribute("src", "blob:collage");
+    expect(JSON.parse(String(sent("/api/creatives/preview", "POST")[0].init?.body))).toEqual({ photo_ids: [11, 12, 13, 14], layout: "mosaic" });
+    expect(within(shown).getByText("Not saved yet")).toBeInTheDocument();
+    expect(sent("/api/creatives/suggestions/save", "POST")).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(within(shown).getByRole("button", { name: "Save" }));
+    });
+    expect(sent("/api/creatives/suggestions/save", "POST")).toHaveLength(1);
+    expect(within(shown).getByText("Saved in Albums → Collages")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(freed).toHaveBeenCalledWith("blob:collage");
+    // Saved: the mosaic now opens it like any photo.
+    expect(screen.getByRole("button", { name: "Open Goa sunsets" })).toBeInTheDocument();
+  });
+
   it("shows six ideas first and more on request", async () => {
     const ideas = Array.from({ length: 20 }, (_, i) => ({ ...IDEA, id: `c${i}`, title: `Idea ${i + 1}` }));
     mockEngine({ "GET /api/stories?ephemeral_only=true": [], "GET /api/stories?saved_only=true": [], "GET /api/creatives/suggestions": { suggestions: ideas } });
