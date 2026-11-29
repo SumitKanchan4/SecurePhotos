@@ -4,7 +4,7 @@
  * Follows the app theme while the viewer around it stays dark.
  */
 import React, { useState } from "react";
-import { Check, Copy, ExternalLink, Loader2, Printer, Sparkles, X } from "lucide-react";
+import { Check, Clock, Copy, ExternalLink, Loader2, Printer, Sparkles, X } from "lucide-react";
 import type { PhotoContext, PhotoItem } from "../../types";
 import { getApiUrl } from "../../services/api";
 import { openExternal } from "../../services/external";
@@ -21,6 +21,7 @@ import {
   formatTime,
   parseTakenAt,
   printLine,
+  sizeCanBeChosen,
   sizeHint,
   sizeLosesDetail,
   storageLine,
@@ -79,7 +80,7 @@ export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
   const sizeFacts = context ? { ...context, width: context.width ?? photo.width, height: context.height ?? photo.height } : null;
   const sizeNow = sizeFacts ? currentSizeChoice(sizeFacts) : null;
   const pickSize = (size: SizeChoice) => {
-    if (!onChangeSize || !sizeFacts || size === sizeNow) return;
+    if (!onChangeSize || !sizeFacts || !sizeCanBeChosen(size, sizeNow, sizeFacts)) return;
     if (sizeLosesDetail(size, sizeFacts)) setConfirmSize(size);
     else onChangeSize(size);
   };
@@ -142,6 +143,7 @@ export const ViewerDetails: React.FC<ViewerDetailsProps> = ({
                   onClick={() => pickSize(option.key)}
                 >
                   {sizeBusy === option.key && <Loader2 size={12} className="spin" />}
+                  {sizeBusy !== option.key && sizeFacts.size_queued === option.key && <Clock size={12} aria-label="In the queue" />}
                   {option.label}
                 </button>
               ))}

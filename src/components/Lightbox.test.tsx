@@ -80,12 +80,58 @@ describe("one photo's size (T40)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     const sizes = await screen.findByRole("group", { name: "Photo size" });
     expect(within(sizes).getByRole("button", { name: "4K" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("Enlarged to 4K: a bigger file, but no extra detail.")).toBeInTheDocument();
+    // Enlarged by an older version without AI (T47): it says so, and how to redo it with AI.
+    expect(screen.getByText("Enlarged to 4K without AI. Choose 4K again to enlarge it with AI.")).toBeInTheDocument();
     fireEvent.click(within(sizes).getByRole("button", { name: "Own size" }));
     await vi.waitFor(() => expect(onLibraryChanged).toHaveBeenCalled());
     expect(posts).toEqual([{ url: "http://127.0.0.1:50123/api/photo-size/1", body: { size: "auto" } }]);
     expect(within(sizes).getByRole("button", { name: "Own size" })).toHaveAttribute("aria-pressed", "true");
     // A new address, so the browser doesn't show its cached copy of the old file.
+    const shown = screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
+    expect(shown.getAttribute("src")).toContain("/api/photos/1/preview?rev=1");
+    vi.unstubAllGlobals();
+  });
+
+  it("T47: enlarging a small photo with AI goes to the queue, says so, and shows the photo when it is made", async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          posts.push(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify({ queued: true, waiting: 2, width: 960, height: 1280, file_size: 70000, changed: false }));
+        }
+        if (url.includes("/context")) {
+          return new Response(
+            JSON.stringify({ people: [], albums: [], imported_at: null, copied_into_library: true, width: 960, height: 1280, original_width: 960, original_height: 1280, size_choice: null }),
+          );
+        }
+        return new Response("{}");
+      }),
+    );
+    const small = { ...photo(1), width: 960, height: 1280 };
+    const onLibraryChanged = vi.fn();
+    const { rerender } = render(<Lightbox photos={[small]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} onLibraryChanged={onLibraryChanged} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    const sizes = await screen.findByRole("group", { name: "Photo size" });
+    fireEvent.click(within(sizes).getByRole("button", { name: "8K" }));
+    await screen.findByText("In the queue: being enlarged to 8K with AI. Check back later.");
+    expect(posts).toEqual([{ size: "8k" }]);
+    expect(useAppStore.getState().toast?.message).toBe(
+      "Added to the queue: this photo is being enlarged to 8K with AI after 1 other photo. Check back later; Activity shows how it's going.",
+    );
+    expect(within(sizes).getByLabelText("In the queue")).toBeInTheDocument();
+    expect(within(sizes).getByRole("button", { name: "Own size" })).toHaveAttribute("aria-pressed", "true");  // Not made yet.
+    expect(onLibraryChanged).not.toHaveBeenCalled();
+    // Pressing 8K again while it waits does nothing.
+    fireEvent.click(within(sizes).getByRole("button", { name: /8K/ }));
+    expect(posts).toHaveLength(1);
+
+    // The queue made it (App passes what the progress poll reports).
+    const made = [{ n: 1, photo_id: 1, size: "8k", width: 5760, height: 7680, ai: true }];
+    rerender(<Lightbox photos={[small]} currentIndex={0} isOpen onClose={vi.fn()} onNavigate={vi.fn()} onLibraryChanged={onLibraryChanged} enlargeFinished={made} />);
+    await screen.findByText("Enlarged to 8K with AI: cleaner edges, but no detail the photo never had.");
+    expect(within(sizes).getByRole("button", { name: "8K" })).toHaveAttribute("aria-pressed", "true");
     const shown = screen.getAllByRole("img", { name: "Photo" }).find((i) => i.getAttribute("decoding") === "async")!;
     expect(shown.getAttribute("src")).toContain("/api/photos/1/preview?rev=1");
     vi.unstubAllGlobals();

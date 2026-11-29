@@ -6,7 +6,7 @@
  * header pill. Every card shows what is being worked on; the header counts what the ring counts.
  */
 import React from "react";
-import { CloudDownload, Film, FolderInput, Lock, Minimize2, Pause, Play, ScanSearch, Sparkles } from "lucide-react";
+import { CloudDownload, Film, FolderInput, Lock, Maximize2, Minimize2, Pause, Play, ScanSearch, Sparkles } from "lucide-react";
 import { getThumbnailUrl } from "../../services/api";
 import type { ActivityItem, ActivityModel } from "./activityFormat";
 
@@ -26,6 +26,7 @@ const KIND_ICONS: Record<string, React.ReactNode> = {
   video: <Film size={20} />,
   models: <CloudDownload size={20} />,
   optimize: <Minimize2 size={20} />,
+  enlarge: <Maximize2 size={20} />,
 };
 
 const Thumb: React.FC<{ item: ActivityItem; size?: "row" | "tile" }> = ({ item, size = "row" }) => {

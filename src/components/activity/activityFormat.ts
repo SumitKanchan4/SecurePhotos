@@ -28,15 +28,39 @@ export interface RestoreJobsReport {
   choices_total?: number;
 }
 
-export type ActivityKind = "colour" | "fade" | "faces" | "scratches" | "import" | "enhance" | "video" | "models" | "prepare" | "optimize";
+export type ActivityKind = "colour" | "fade" | "faces" | "scratches" | "import" | "enhance" | "video" | "models" | "prepare" | "optimize" | "enlarge";
 
-/** T40: Optimize photos (Dashboard) while it runs, from /api/photo-size/progress. */
+/** T47: a photo the AI enlarging queue made (``n`` counts them since the engine started). */
+export interface EnlargeMade {
+  n: number;
+  photo_id: number;
+  size: string;
+  width: number;
+  height: number;
+  ai: boolean;
+}
+
+/** T47: one photo's 2K / 4K / 8K enlarged with AI, one at a time. ``waiting`` counts the photo
+ *  being made too. */
+export interface EnlargeProgress {
+  running: boolean;
+  photo_id?: number | null;
+  done: number;
+  waiting: number;
+  failed: number;
+  made: number;
+  finished: EnlargeMade[];
+}
+
+/** T40: Optimize photos (Dashboard) while it runs, from /api/photo-size/progress; the AI
+ *  enlarging queue (T47) comes with it. */
 export interface OptimizeProgress {
   running: boolean;
   done: number;
   total: number;
   freed_bytes: number;
   photo_id?: number | null;
+  enlarge?: EnlargeProgress;
 }
 
 export interface ActivityItem {
@@ -264,6 +288,20 @@ export function buildActivity({ restore, enhance, video, importing, preparing, o
       photoId: optimize.photo_id ?? undefined,
     });
     remaining += Math.max(left, 1);
+  }
+
+  // T47: photos given 2K / 4K / 8K in their details, enlarged with AI one at a time.
+  const enlarge = optimize?.enlarge;
+  if (enlarge?.running && enlarge.waiting > 0) {
+    working.push({
+      key: "enlarge",
+      kind: "enlarge",
+      title: "Enlarging with AI",
+      detail: enlarge.waiting > 1 ? `${plural(enlarge.waiting, "photo")} in the queue, one at a time` : "1 photo",
+      progress: null,
+      photoId: enlarge.photo_id ?? undefined,
+    });
+    remaining += enlarge.waiting;
   }
 
   const ready = (restore?.review ?? []).map((job) => ({

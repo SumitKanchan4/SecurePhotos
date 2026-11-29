@@ -84,7 +84,9 @@ CREATE TABLE IF NOT EXISTS photos (
     document_source TEXT,           -- A8: 'scan' when "Find in photos" marked it a document (re-checked); NULL = the user
     restore_checked INTEGER NOT NULL DEFAULT 0, -- After-import P2: the old-photo rules have looked at it (8K waits for this)
     size_choice TEXT,               -- T40: 'auto' | '2k' | '4k' | '8k' chosen for this photo alone; NULL = Settings' Photo size
-    both_kept INTEGER NOT NULL DEFAULT 0 -- T46: on a copy: the user chose Keep both, so its original is a tile of its own
+    both_kept INTEGER NOT NULL DEFAULT 0, -- T46: on a copy: the user chose Keep both, so its original is a tile of its own
+    size_queued TEXT,               -- T47: '2k' | '4k' | '8k' chosen for this photo, waiting to be enlarged with AI
+    size_ai INTEGER NOT NULL DEFAULT 0 -- T47: its size was made with the AI enlarger
 );
 
 -- ── 2. Albums Table ──────────────────────────────────────────────────────────
@@ -868,6 +870,13 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
         # leaves such a photo alone.
         if "size_choice" not in existing_photo_cols:
             await conn.execute("ALTER TABLE photos ADD COLUMN size_choice TEXT;")
+        # T47: a size waiting in the AI enlarging queue (kept across restarts), and whether the
+        # photo's size was made with the AI enlarger (none was before: it ran only on a graphics
+        # card with a switch that was off).
+        if "size_queued" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_queued TEXT;")
+        if "size_ai" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN size_ai INTEGER NOT NULL DEFAULT 0;")
 
         # Owner feedback 2026-11-18: the grid shows each video's length. NULL = not measured yet
         # (filled once in the background); 0 = unknown.

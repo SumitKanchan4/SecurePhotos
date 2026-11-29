@@ -31,6 +31,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { PhotoItem, OptimizationProgress, PhotoContext } from "../types";
+import type { EnlargeMade } from "./activity/activityFormat";
 import { useAppStore } from "../store/useAppStore";
 import { apiFetch, getApiUrl, getThumbnailUrl } from "../services/api";
 import {
@@ -76,6 +77,8 @@ interface LightboxProps {
   totalCount?: number;
   /** H10: an improved copy was kept (or an original replaced), so the lists should reload. */
   onLibraryChanged?: () => void;
+  /** T47: photos the AI enlarging queue made (they get new addresses and sizes here). */
+  enlargeFinished?: EnlargeMade[];
   /** A8: shows another member of this photo's stack (the original behind an improved copy,
    *  which the library doesn't list) in the current photo's place. */
   onShowVersion?: (photoId: number) => void;
@@ -98,6 +101,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
   isDocumentView = false,
   onLibraryChanged,
   onShowVersion,
+  enlargeFinished,
 }) => {
   const showToast = useAppStore((state) => state.showToast);
   const isVaultUnlocked = useAppStore((state) => state.isVaultUnlocked);
@@ -124,6 +128,8 @@ export const Lightbox: React.FC<LightboxProps> = ({
   // T40: a photo whose size was changed here gets new addresses, so the browser's cache of the
   // old file (kept a day) isn't shown.
   const [sizeVersions, setSizeVersions] = useState<Record<number, number>>({});
+  // Its new pixel size (the list the viewer was opened with still has the old one).
+  const [sizeDims, setSizeDims] = useState<Record<number, Size>>({});
   const [sizeBusy, setSizeBusy] = useState<SizeChoice | null>(null);
   const appTheme = useAppStore((state) => state.theme);
   const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
@@ -164,8 +170,9 @@ export const Lightbox: React.FC<LightboxProps> = ({
     () => (stageSize.w > 0 && stageSize.h > 0 ? stageSize : { w: Math.max(1, window.innerWidth - 28), h: Math.max(1, window.innerHeight - 168) }),
     [stageSize],
   );
-  const photoW = currentPhoto?.width || naturalSize?.w || stageNow.w;
-  const photoH = currentPhoto?.height || naturalSize?.h || stageNow.h;
+  const changedDims = currentPhoto ? sizeDims[currentPhoto.id] : undefined;
+  const photoW = changedDims?.w || currentPhoto?.width || naturalSize?.w || stageNow.w;
+  const photoH = changedDims?.h || currentPhoto?.height || naturalSize?.h || stageNow.h;
   const photoSize = useMemo<Size>(() => ({ w: photoW, h: photoH }), [photoW, photoH]);
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   const zoomBy = (factor: number, point?: { x: number; y: number }) =>
@@ -223,6 +230,11 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
   // People, albums and import date for the details panel (library photos only, loaded when shown).
   const contextPhotoId = currentPhoto && !currentPhoto.is_encrypted && !isDocumentView ? currentPhoto.id : null;
+  // For answers that arrive after the user has moved on to another photo.
+  const contextPhotoIdRef = useRef<number | null>(null);
+  contextPhotoIdRef.current = contextPhotoId;
+  const currentPhotoIdRef = useRef<number | null>(null);
+  currentPhotoIdRef.current = currentPhoto?.id ?? null;
   // Details stay open while stepping through photos, but every new viewing starts with them hidden.
   useEffect(() => {
     if (!isOpen) setShowInfo(false);
@@ -254,7 +266,36 @@ export const Lightbox: React.FC<LightboxProps> = ({
     };
   }, [isOpen, showInfo, contextPhotoId]);
 
-  // T40: Own size / 2K / 4K / 8K for this photo alone.
+  // A photo got a new size here or in the AI queue: new addresses, its new pixel size, and the
+  // details panel's facts.
+  const sizeChanged = (photoId: number, facts: Partial<PhotoContext>, dims?: Size) => {
+    const known = contextCache.current.get(photoId);
+    if (known) {
+      const next = { ...known, ...facts };
+      contextCache.current.set(photoId, next);
+      if (contextPhotoIdRef.current === photoId) setContext(next);
+    }
+    if (dims) {
+      setSizeVersions((v) => ({ ...v, [photoId]: (v[photoId] ?? 0) + 1 }));
+      setSizeDims((d) => ({ ...d, [photoId]: dims }));
+      if (currentPhotoIdRef.current === photoId) setFullLoadedUrl(null);
+    }
+  };
+
+  // T47: photos the AI queue made while the viewer is open show their new file at once.
+  const lastEnlargedRef = useRef(0);
+  useEffect(() => {
+    const fresh = (enlargeFinished ?? []).filter((m) => m.n > lastEnlargedRef.current);
+    if (!fresh.length) return;
+    lastEnlargedRef.current = Math.max(...fresh.map((m) => m.n));
+    for (const m of fresh) {
+      sizeChanged(m.photo_id, { width: m.width, height: m.height, size_choice: m.size as SizeChoice, size_queued: null, size_ai: m.ai }, { w: m.width, h: m.height });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enlargeFinished]);
+
+  // T40: Own size / 2K / 4K / 8K for this photo alone. T47: enlarging a small photo is done with
+  // AI in a queue ("check back later"); everything else at once.
   const changeSize = async (size: SizeChoice) => {
     if (!currentPhoto || sizeBusy) return;
     const photoId = currentPhoto.id;
@@ -266,18 +307,22 @@ export const Lightbox: React.FC<LightboxProps> = ({
         body: JSON.stringify({ size }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const result: { width: number; height: number; changed: boolean } = await res.json();
-      const known = contextCache.current.get(photoId);
-      if (known) {
-        const next = { ...known, width: result.width, height: result.height, size_choice: size };
-        contextCache.current.set(photoId, next);
-        if (contextPhotoId === photoId) setContext(next);
+      const result: { width: number; height: number; changed: boolean; queued?: boolean; waiting?: number; ai?: boolean } = await res.json();
+      if (result.queued) {
+        sizeChanged(photoId, { size_queued: size as "2k" | "4k" | "8k" });
+        const others = Math.max((result.waiting ?? 1) - 1, 0);
+        showToast(
+          `Added to the queue: this photo is being enlarged to ${size.toUpperCase()} with AI${others ? ` after ${others} other ${others === 1 ? "photo" : "photos"}` : ""}. Check back later; Activity shows how it's going.`,
+          "info",
+        );
+        return;
       }
-      if (result.changed) {
-        setSizeVersions((v) => ({ ...v, [photoId]: (v[photoId] ?? 0) + 1 }));
-        setFullLoadedUrl(null);
-        onLibraryChanged?.();
-      }
+      sizeChanged(
+        photoId,
+        { width: result.width, height: result.height, size_choice: size, size_queued: null, size_ai: Boolean(result.ai) },
+        result.changed ? { w: result.width, h: result.height } : undefined,
+      );
+      if (result.changed) onLibraryChanged?.();
       showToast(size === "auto" ? "This photo is at its own size." : `This photo is now ${size.toUpperCase()}.`, "success");
     } catch {
       showToast("The size couldn't be changed. Please try again.", "warning");

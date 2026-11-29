@@ -28,8 +28,9 @@ async def optimize_status() -> Dict[str, Any]:
 
 @router.get("/progress")
 async def optimize_progress() -> Dict[str, Any]:
-    """Optimize photos while it runs (cheap: no database), for Activity's once-a-second poll."""
-    return dict(photo_size.state)
+    """Optimize photos while it runs, and the AI enlarging queue (T47) under ``enlarge`` (cheap: no
+    database), for Activity's once-a-second poll."""
+    return {**photo_size.state, "enlarge": {**photo_size.queue_state, "finished": list(photo_size.queue_state["finished"])}}
 
 
 @router.post("/optimize", status_code=status.HTTP_202_ACCEPTED)
@@ -44,9 +45,10 @@ async def start_optimize() -> Dict[str, Any]:
 
 @router.post("/{photo_id}")
 async def set_photo_size(photo_id: int, payload: SizeRequest) -> Dict[str, Any]:
-    """One photo's size, from its details panel; remembered on the photo."""
+    """One photo's size, from its details panel; remembered on the photo. Enlarging a small photo
+    with AI waits in the queue (T47): the reply says ``queued``."""
     try:
-        return await photo_size.resize_photo(photo_id, payload.size.lower())
+        return await photo_size.choose_size(photo_id, payload.size.lower())
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
     except photo_size.SizeError as err:

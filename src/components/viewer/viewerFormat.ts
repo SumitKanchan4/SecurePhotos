@@ -127,6 +127,9 @@ interface SizeFacts {
   original_width?: number | null;
   original_height?: number | null;
   size_choice?: SizeChoice | null;
+  /** T47: a size waiting in the AI enlarging queue; the size now was made with AI. */
+  size_queued?: SizeChoice | null;
+  size_ai?: boolean;
 }
 
 const longEdge = (w?: number | null, h?: number | null) => Math.max(w || 0, h || 0);
@@ -140,12 +143,38 @@ export function currentSizeChoice(facts: SizeFacts): SizeChoice | null {
   return SIZE_OPTIONS.find((o) => o.longEdge === now)?.key ?? null;
 }
 
+/** T47: the engine's rule (enhancement_service.enlarges_with_ai): a photo up to 2048 px that
+ *  grows at least 1.5x is enlarged with AI, in a queue. */
+const AI_ENLARGE_MAX_SOURCE = 2048;
+const AI_ENLARGE_MIN_SCALE = 1.5;
+
+export function enlargesWithAi(choice: SizeChoice, facts: SizeFacts): boolean {
+  const own = longEdge(facts.original_width, facts.original_height) || longEdge(facts.width, facts.height);
+  const target = SIZE_OPTIONS.find((o) => o.key === choice)?.longEdge;
+  return Boolean(own && target && own <= AI_ENLARGE_MAX_SOURCE && target >= AI_ENLARGE_MIN_SCALE * own);
+}
+
+/** Whether pressing ``choice`` does something: another size, or the same one made again with AI
+ *  (a photo enlarged before without it), or replacing a size still waiting in the queue. */
+export function sizeCanBeChosen(choice: SizeChoice, now: SizeChoice | null, facts: SizeFacts): boolean {
+  if (facts.size_queued) return choice !== facts.size_queued;
+  if (choice !== now) return true;
+  return enlargesWithAi(choice, facts) && !facts.size_ai;
+}
+
 /** One line under the size buttons, in plain words. */
 export function sizeHint(choice: SizeChoice | null, facts: SizeFacts): string {
+  const queued = SIZE_OPTIONS.find((o) => o.key === facts.size_queued);
+  if (queued) return `In the queue: being enlarged to ${queued.label} with AI. Check back later.`;
   const own = longEdge(facts.original_width, facts.original_height);
   const option = SIZE_OPTIONS.find((o) => o.key === choice);
   if (!option || choice === "auto") return "Its own size, cleaned of compression blur. Clearest for the space it takes.";
-  if (own && option.longEdge && option.longEdge > own) return `Enlarged to ${option.label}: a bigger file, but no extra detail.`;
+  if (own && option.longEdge && option.longEdge > own) {
+    if (!enlargesWithAi(option.key, facts)) return `Enlarged to ${option.label}: a bigger file, but no extra detail.`;
+    return facts.size_ai
+      ? `Enlarged to ${option.label} with AI: cleaner edges, but no detail the photo never had.`
+      : `Enlarged to ${option.label} without AI. Choose ${option.label} again to enlarge it with AI.`;
+  }
   return `Reduced to ${option.label}.`;
 }
 

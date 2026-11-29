@@ -112,7 +112,7 @@ export const PhotosAISettings: React.FC<PhotosAISettingsProps> = ({ settings, up
         </SettingRow>
         <SettingRow
           title="Enlarge small photos with AI"
-          description="Only with Photo size 2K, 4K or 8K (Auto never enlarges). On computers whose graphics card is fast enough (see Settings, under Storage), small photos such as WhatsApp pictures are enlarged with AI instead of the usual resize. For new imports."
+          description="Only with Photo size 2K, 4K or 8K (Auto never enlarges). Small photos, such as WhatsApp pictures, are enlarged with AI instead of the usual resize: cleaner edges, though no AI can add detail the photo never had. Imports get slower: about 20 seconds for each small photo, less with a fast graphics card. For new imports; when you choose 2K, 4K or 8K for one photo in its details, AI is always used."
         >
           <ToggleSwitch
             checked={Boolean(settings.photo_enlarge_ai)}

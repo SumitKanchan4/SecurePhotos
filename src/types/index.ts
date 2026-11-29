@@ -102,6 +102,9 @@ export interface PhotoContext {
   original_width?: number | null;
   original_height?: number | null;
   size_choice?: "auto" | "2k" | "4k" | "8k" | null;
+  /** T47: a size waiting in the AI enlarging queue, and whether the size now was made with AI. */
+  size_queued?: "2k" | "4k" | "8k" | null;
+  size_ai?: boolean;
 }
 
 export interface AlbumItem {

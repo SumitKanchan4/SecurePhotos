@@ -90,22 +90,25 @@ class EnhancedPhoto:
     size: int
 
     mime_type: str = "image/avif"
+    # T47: enlarged with AI.
+    ai: bool = False
 
 
-# T31b (owner, 2026-11-24): small photos can be enlarged with AI (Real-ESRGAN) instead of the
-# resize + sharpen, on computers whose graphics card the speed test found fast for it. Off by
-# default (Settings → Photos) until the owner has compared both. Only for small photos: the model
-# takes at most 1920 px, so a larger photo would lose detail on the way in and keeps more with the
-# resize. WhatsApp-size photos (1600–2048 px) qualify; Auto brings them to 4K (about 1.9x).
+# T31b / T47: small photos are enlarged with AI (Real-ESRGAN) instead of the resize + sharpen:
+# cleaner edges (it can't add real detail). Imports: Settings → Photos switch (off by default; the
+# owner, 2026-11-29: the switch says imports get slower). One photo's 2K/4K/8K in its details:
+# always (``photo_size``, in a queue). On the graphics card where the speed test found it faster,
+# otherwise on the processor (about 17 s for a 960 x 1280 photo on the owner's laptop). Only for
+# small photos: the model takes at most 1920 px, so a larger photo would lose detail on the way in
+# and keeps more with the resize.
 AI_ENLARGE_MAX_SOURCE = 2048
 AI_ENLARGE_MIN_SCALE = 1.5
 
 
-def ai_enlarge_ready() -> bool:
-    """True when this computer runs the enlarging model on its graphics card."""
-    from engine.services import ai_device
-
-    return ai_device.device_for("realesr") == ai_device.GPU
+def enlarges_with_ai(long_edge: int, target_long_edge: int) -> bool:
+    """True when a photo ``long_edge`` px long, brought to ``target_long_edge``, is small enough and
+    grows enough for the AI enlarger."""
+    return 0 < long_edge <= AI_ENLARGE_MAX_SOURCE and target_long_edge >= AI_ENLARGE_MIN_SCALE * long_edge
 
 
 def _enlarge_with_ai(img: Image.Image, target_long_edge: int) -> "Image.Image | None":
@@ -113,11 +116,13 @@ def _enlarge_with_ai(img: Image.Image, target_long_edge: int) -> "Image.Image | 
     from engine.services import ai_device
     from engine.services.neural_sr_service import neural_upscale
 
+    on_card = ai_device.device_for("realesr") == ai_device.GPU
     try:
         big = neural_upscale(img)
     except Exception as err:
         logger.warning("AI enlarging failed; using the resize: %s", str(err)[:200])
-        ai_device.mark_cpu(["realesr"], "stopped working on the graphics card")
+        if on_card:
+            ai_device.mark_cpu(["realesr"], "stopped working on the graphics card")
         return None
     # The exact size the resize would give (from the original, so rounding never differs by a pixel).
     ratio = target_long_edge / max(img.size)
@@ -141,6 +146,7 @@ def render_enhanced_avif(
     ai_enlarge: bool = False,
     exact_size: Optional[Tuple[int, int]] = None,
     own_size: Optional[Tuple[int, int]] = None,
+    report: Optional[dict] = None,
 ) -> Tuple[bytes, int, int]:
     """Enhances an image entirely in memory and returns it encoded as AVIF.
 
@@ -154,15 +160,16 @@ def render_enhanced_avif(
         avif_quality: AVIF quality from :func:`slider_to_avif_quality`.
         target_long_edge: Photo size from :func:`photo_size_to_long_edge` (``AUTO``: the photo's own
             size, cleaned of JPEG compression damage; T40).
-        ai_enlarge: Settings → Photos, "Enlarge small photos with AI" (T31b): used only when the
-            photo is small (``AI_ENLARGE_MAX_SOURCE``), grows at least ``AI_ENLARGE_MIN_SCALE`` and the
-            graphics card runs the model.
+        ai_enlarge: Enlarge small photos with AI (T31b; imports: the Settings switch, one photo's
+            size: always, T47): used only when the photo is small (``AI_ENLARGE_MAX_SOURCE``) and
+            grows at least ``AI_ENLARGE_MIN_SCALE``; on the graphics card or the processor.
         exact_size: (width, height) to bring the upright photo to, instead of all the above: a
             photo enlarged by an older version, back to its own size (T40). Lanczos only; it was
             sharpened when it was enlarged. When it comes down from an enlarged copy and JPEG
             blocks show, they are cleaned and the Auto sharpen is applied (T45).
         own_size: (width, height) the photo was imported at: an enlarged non-JPEG copy is brought
             back to it and cleaned of JPEG blocks before ``target_long_edge`` is applied (T45).
+        report: When given, ``report["ai"]`` says whether the AI enlarger made it (T47).
 
     Returns:
         (AVIF bytes, width, height).
@@ -213,9 +220,10 @@ def render_enhanced_avif(
         enhanced = upright.filter(natural_photo.SHARPEN) if is_jpeg else upright.copy()
     else:
         enhanced = None
-        small = max(upright.size) <= AI_ENLARGE_MAX_SOURCE and target_long_edge >= AI_ENLARGE_MIN_SCALE * max(upright.size)
-        if ai_enlarge and not alpha and small and ai_enlarge_ready():
+        if ai_enlarge and not alpha and enlarges_with_ai(max(upright.size), target_long_edge):
             enhanced = _enlarge_with_ai(upright, target_long_edge)
+        if report is not None:
+            report["ai"] = enhanced is not None
         if enhanced is None:
             enhanced = enhance_pixels(upright, target_long_edge)
 
@@ -258,8 +266,9 @@ def enhance_to_avif(source: Path, avif_quality: int, target_long_edge: int = AUT
     """
     dest = source if source.suffix.lower() == ".avif" else unique_path(source.with_suffix(".avif"))
     temp = dest.parent / f".{dest.name}.opt.tmp"
+    report: dict = {}
     try:
-        data, width, height = render_enhanced_avif(source, avif_quality, target_long_edge, ai_enlarge)
+        data, width, height = render_enhanced_avif(source, avif_quality, target_long_edge, ai_enlarge, report=report)
         with open(temp, "wb") as fh:
             fh.write(data)
             fh.flush()
@@ -270,4 +279,4 @@ def enhance_to_avif(source: Path, avif_quality: int, target_long_edge: int = AUT
         raise
 
     logger.info("Enhanced %s -> %s (%dx%d, %d bytes)", source.name, dest.name, width, height, len(data))
-    return EnhancedPhoto(path=dest, width=width, height=height, size=len(data))
+    return EnhancedPhoto(path=dest, width=width, height=height, size=len(data), ai=bool(report.get("ai")))

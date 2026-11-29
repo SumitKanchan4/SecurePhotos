@@ -11,6 +11,8 @@ import {
   parseTakenAt,
   printLine,
   qualityChip,
+  enlargesWithAi,
+  sizeCanBeChosen,
   sizeHint,
   sizeLosesDetail,
   storageLine,
@@ -29,8 +31,25 @@ describe("one photo's size (T40)", () => {
 
   it("says plainly what each size does", () => {
     expect(sizeHint("auto", whatsapp)).toBe("Its own size, cleaned of compression blur. Clearest for the space it takes.");
-    expect(sizeHint("4k", whatsapp)).toBe("Enlarged to 4K: a bigger file, but no extra detail.");
+    expect(sizeHint("4k", whatsapp)).toBe("Enlarged to 4K without AI. Choose 4K again to enlarge it with AI.");
+    expect(sizeHint("4k", { ...whatsapp, size_ai: true })).toBe("Enlarged to 4K with AI: cleaner edges, but no detail the photo never had.");
+    expect(sizeHint("auto", { ...whatsapp, size_queued: "8k" })).toBe("In the queue: being enlarged to 8K with AI. Check back later.");
+    // Too big for the AI (or not growing enough): the plain enlargement.
+    const big = { width: 1920, height: 1440, original_width: 1920, original_height: 1440 };
+    expect(sizeHint("2k", big)).toBe("Enlarged to 2K: a bigger file, but no extra detail.");
     expect(sizeHint("2k", { width: 4160, height: 3120, original_width: 4160, original_height: 3120 })).toBe("Reduced to 2K.");
+  });
+
+  it("T47: knows which sizes are enlarged with AI and when a press does something", () => {
+    expect(enlargesWithAi("8k", whatsapp)).toBe(true);
+    expect(enlargesWithAi("2k", { width: 1920, height: 1440, original_width: 1920, original_height: 1440 })).toBe(false);
+    expect(enlargesWithAi("8k", { width: 4000, height: 3000, original_width: 4000, original_height: 3000 })).toBe(false);
+    const at8k = { ...whatsapp, width: 7680, height: 5760, size_choice: "8k" as const };
+    expect(sizeCanBeChosen("8k", "8k", at8k)).toBe(true);  // Made without AI: again, with it.
+    expect(sizeCanBeChosen("8k", "8k", { ...at8k, size_ai: true })).toBe(false);
+    expect(sizeCanBeChosen("auto", "8k", at8k)).toBe(true);
+    expect(sizeCanBeChosen("8k", "auto", { ...whatsapp, size_queued: "8k" })).toBe(false);  // Already waiting.
+    expect(sizeCanBeChosen("auto", "auto", { ...whatsapp, size_queued: "8k" })).toBe(true);  // Instead of the waiting one.
   });
 
   it("knows when a size would throw detail away", () => {

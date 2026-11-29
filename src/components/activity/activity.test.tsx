@@ -128,6 +128,16 @@ describe("buildActivity", () => {
     expect(buildActivity({ optimize: { running: false, done: 470, total: 470, freed_bytes: 1 } }).headline).toBeNull();
   });
 
+  it("T47: shows photos waiting to be enlarged with AI", () => {
+    const idle = { running: false, done: 0, total: 0, freed_bytes: 0 };
+    const enlarge = { running: true, photo_id: 304, done: 0, waiting: 3, failed: 0, made: 0, finished: [] };
+    const m = buildActivity({ optimize: { ...idle, enlarge } });
+    expect(m.working[0]).toMatchObject({ kind: "enlarge", title: "Enlarging with AI", detail: "3 photos in the queue, one at a time", photoId: 304 });
+    expect(m.headline).toBe("Enlarging with AI · 3 items left");
+    expect(buildActivity({ optimize: { ...idle, enlarge: { ...enlarge, waiting: 1 } } }).working[0]?.detail).toBe("1 photo");
+    expect(buildActivity({ optimize: { ...idle, enlarge: { ...enlarge, running: false, waiting: 0 } } }).headline).toBeNull();
+  });
+
   it("lists results waiting for a decision, and only finished work that needs the user", () => {
     const m = buildActivity({
       restore: report({

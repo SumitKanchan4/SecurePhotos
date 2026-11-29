@@ -137,6 +137,16 @@ export const App: React.FC = () => {
   const { optimizationProgress, videoProgress, importProgress, restoreJobs, preparing, optimize } = useBackgroundProgress({
     onPhotoEnhanced: (id) => setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, is_optimized: true, is_enhanced: true } : p))),
     onBatchFinished: () => loadPhotos(),
+    // T47: a photo queued in its details ("check back later") is ready.
+    onPhotosEnlarged: (made, failed) => {
+      if (made.length === 1) {
+        const m = made[0];
+        showToast(`A photo is now ${m.size.toUpperCase()}${m.ai ? ", enlarged with AI" : ""}.`, "success");
+      } else if (made.length > 1) {
+        showToast(`${made.length} photos are now enlarged${made.some((m) => m.ai) ? " with AI" : ""}.`, "success");
+      }
+      if (failed > 0) showToast(`${failed === 1 ? "A photo" : `${failed} photos`} couldn't be enlarged. Please try again.`, "warning");
+    },
   });
 
 
@@ -1165,6 +1175,7 @@ export const App: React.FC = () => {
         currentIndex={lightboxIndex ?? 0}
         isOpen={lightboxIndex !== null}
         optimizationProgress={optimizationProgress}
+        enlargeFinished={optimize?.enlarge?.finished}
         onClose={() => {
           setLightboxIndex(null);
           setLightboxPhotos(null);
