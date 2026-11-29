@@ -1,6 +1,6 @@
 [package]
 name = "securephotos"
-version = "1.0.0"
+version = "1.1.0"
 description = "A private photo library and vault that lives on your own drive"
 authors = ["Sumit Kanchan"]
 license = "MIT"
