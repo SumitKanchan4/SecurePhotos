@@ -23,7 +23,7 @@ PRAGMA secure_delete = ON;        -- overwrite deleted data, so vault details do
 
 - **Paths are relative** to the library folder (`to_db_path` to store, `resolve_stored_path` to read), so the library can move with its drive.
 - **Trash and the vault are left out** of every library view: `trashed_at IS NULL` and `is_encrypted = 0`, unless the query is for Trash or the vault itself.
-- **One tile per original and its copies.** An improved copy points at its original with `derived_from_id`; library queries use `stack_top()` (`engine/services/photo_versions.py`) so only the newest copy shows.
+- **One tile per original and its copies.** An improved copy points at its original with `derived_from_id`; library queries use `stack_top()` (`engine/services/photo_versions.py`) so only the newest copy shows. After Keep both (`both_kept = 1` on the copy, T46) the original is a tile of its own beside it; Stories and highlights use `one_per_pair()` and still show the pair once.
 - **Each after-import step is recorded on the photo:** `ocr_text` (NULL means not read yet, an empty string means read and empty), `faces_scanned`, `restore_checked`, `phash` and `is_optimized`. `PREPARING` and `PREPARING_STEP` in `engine/services/after_import.py` turn these into "still being prepared" and "on step N".
 - **Migrations only add.** A new column is added in `run_migrations` with a safe default, and existing rows are given the value that keeps their behaviour.
 

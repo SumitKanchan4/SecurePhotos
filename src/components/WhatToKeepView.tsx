@@ -1,6 +1,6 @@
 /**
  * What to keep (A8, owner: "a page like Duplicates", not Activity). Photos the app improved
- * automatically stay as a pair (one tile in the library, the original behind it) until the
+ * automatically stay as a pair (one tile in the library, the original behind it; after Keep both, two tiles: T46) until the
  * owner chooses: keep the improved one, both, or the original. Whatever isn't kept goes to
  * Trash for 30 days. Reached from the Photos header pill and the Dashboard.
  */
@@ -34,7 +34,7 @@ interface WhatToKeepViewProps {
 
 const DONE_MESSAGE: Record<KeepChoice, (n: number) => string> = {
   keep_improved: (n) => `Kept ${n === 1 ? "the improved photo" : `${n} improved photos`}. ${n === 1 ? "The original is" : "The originals are"} in Trash for 30 days.`,
-  keep_both: (n) => `Kept both for ${plural(n, "photo")}. Your library shows the improved one with the original behind it.`,
+  keep_both: (n) => `Kept both for ${plural(n, "photo")}. Both are in your library, side by side.`,
   keep_original: (n) => `Kept ${n === 1 ? "the original" : `${n} originals`}. The improved ${n === 1 ? "photo is" : "photos are"} in Trash for 30 days.`,
 };
 

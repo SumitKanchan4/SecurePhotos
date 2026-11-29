@@ -206,11 +206,18 @@ async def test_the_plain_colour_fix_is_labelled_as_enhanced_not_ai_made(lib):
         assert b"digitalsourcetype/algorithmicallyEnhanced" in im.info["xmp"]
 
 
+async def _auto_copy(conn, photo_id, kind="colour"):
+    """An improved copy kept automatically: it waits for the "what to keep" choice."""
+    job_id = await _finish(photo_id, kind=kind, origin="auto")
+    async with conn.execute("SELECT result_photo_id FROM restore_jobs WHERE id = ?;", (job_id,)) as cur:
+        return (await cur.fetchone())[0]
+
+
 async def test_photos_shows_one_tile_per_pair_the_improved_one(lib):
-    """A8: the original is stacked behind its improved copy (no duplicates in the library);
-    the viewer's Original / Improved switch still reaches it."""
+    """A8: until the user chooses, the original is stacked behind its improved copy (no
+    duplicates in the library); the viewer's Original / Improved switch still reaches it."""
     conn, (original_id, other_id) = lib["conn"], lib["ids"]
-    new_id = (await restore_queue.keep_result(await _finish(original_id), "keep_both"))["photo_id"]
+    new_id = await _auto_copy(conn, original_id)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         items = (await client.get("/api/photos/timeline")).json()["items"]
         details = (await client.get(f"/api/photos/details?ids={new_id}")).json()
@@ -250,7 +257,7 @@ async def _trashed(conn, *ids):
 async def test_deleting_a_tile_deletes_the_original_and_copies_and_restore_brings_all_back(lib, how):
     """Owner feedback 2026-11-18: deleting the improved tile left the original behind in the library."""
     conn, (original_id, other_id) = lib["conn"], lib["ids"]
-    copy_id = (await restore_queue.keep_result(await _finish(original_id), "keep_both"))["photo_id"]
+    copy_id = await _auto_copy(conn, original_id)  # Stacked: one tile for both.
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         if how == "one":
             assert (await client.delete(f"/api/photos/{copy_id}")).status_code == 200
@@ -573,3 +580,56 @@ async def test_automatic_fixes_wait_for_quick_wins_but_the_users_own_run(lib, mo
     async with lib["conn"].execute("SELECT id, status FROM restore_jobs WHERE id IN (?, ?);", (auto_job, manual_job)) as cur:
         status = {r[0]: r[1] for r in await cur.fetchall()}
     assert status[auto_job] == "queued" and status[manual_job] != "queued"
+
+
+async def test_keep_both_shows_both_photos_side_by_side(lib):
+    """T46 (owner, 2026-11-29): "Keep both" and the original still didn't appear in the library."""
+    conn, (original_id, _) = lib["conn"], lib["ids"]
+    copy_id = await _auto_copy(conn, original_id)
+
+    async def shown():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            items = (await client.get("/api/photos/timeline")).json()["items"]
+            album = [p["id"] for p in (await client.get(f"/api/albums/{lib['album_id']}")).json()["photos"]]
+        return [i[0] for i in items if i[0] in (original_id, copy_id)], album
+
+    assert await shown() == ([copy_id], [copy_id])  # Waiting for the choice: one tile.
+    assert await photo_versions.choose(conn, [copy_id], "keep_both") == 1
+    assert await shown() == ([original_id, copy_id], [original_id, copy_id])  # Side by side, original first.
+    # Stories and highlights still show the pair once: the improved photo.
+    async with conn.execute(f"SELECT id FROM photos WHERE id IN (?, ?) AND {photo_versions.one_per_pair()};", (original_id, copy_id)) as cur:
+        assert [r[0] for r in await cur.fetchall()] == [copy_id]
+
+
+async def test_manual_keep_both_and_restore_original_show_two_tiles(lib):
+    conn, (first, second) = lib["conn"], lib["ids"]
+    await restore_queue.keep_result(await _finish(first), "keep_both")
+    assert await photo_versions.original_is_own_tile(conn, first)
+    replaced = (await restore_queue.keep_result(await _finish(second), "replace"))["photo_id"]
+    assert not await photo_versions.original_is_own_tile(conn, second)  # In Trash.
+    await photo_versions.restore_original(conn, replaced)
+    assert await photo_versions.original_is_own_tile(conn, second)
+
+
+@pytest.mark.parametrize("delete", ["copy", "original"])
+async def test_after_keep_both_deleting_one_tile_leaves_the_other(lib, delete):
+    conn, (original_id, _) = lib["conn"], lib["ids"]
+    copy_id = (await restore_queue.keep_result(await _finish(original_id), "keep_both"))["photo_id"]
+    gone = copy_id if delete == "copy" else original_id
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.delete(f"/api/photos/{gone}")).status_code == 200
+        items = {i[0] for i in (await client.get("/api/photos/timeline")).json()["items"]}
+    assert await _trashed(conn, original_id, copy_id) == {gone}
+    assert ({original_id, copy_id} - {gone}) <= items
+
+
+async def test_photos_kept_both_before_are_marked_when_the_column_is_added(lib):
+    """Existing libraries: copies already decided, with their original in the library, show both."""
+    conn, (first, second) = lib["conn"], lib["ids"]
+    decided = (await restore_queue.keep_result(await _finish(first), "keep_both"))["photo_id"]
+    waiting = await _auto_copy(conn, second)
+    await conn.execute("ALTER TABLE photos DROP COLUMN both_kept;")
+    await conn.commit()
+    await run_migrations()
+    async with conn.execute("SELECT id, both_kept FROM photos WHERE id IN (?, ?);", (decided, waiting)) as cur:
+        assert {r[0]: r[1] for r in await cur.fetchall()} == {decided: 1, waiting: 0}

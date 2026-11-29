@@ -836,7 +836,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
             }
             showToast(
               choice === "keep_both"
-                ? "Both kept. The improved photo shows in your library; the original is behind it."
+                ? "Both kept. Both are in your library, side by side."
                 : choice === "keep_improved"
                 ? "Kept the improved photo. The original is in Trash for 30 days."
                 : "Kept the original. The improved photo is in Trash for 30 days.",

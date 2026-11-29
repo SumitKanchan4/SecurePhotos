@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 import aiosqlite
 
 from engine.services.after_import import PREPARING
-from engine.services.photo_versions import not_superseded, stack_top
+from engine.services.photo_versions import not_superseded, one_per_pair
 from engine.services.stories_service import story_photo
 
 # On this day uses the same week as the "On this day" stories: 3 days either side of today.
@@ -107,7 +107,7 @@ async def brought_back(conn: aiosqlite.Connection) -> Optional[Dict[str, Any]]:
     Once no original is left, the newest improved photo comes alone (``before_id`` None): Trash
     deleting an original clears ``derived_from_id`` but the copy keeps its ``ai_kind``.
     """
-    shown = f"v.ai_kind IS NOT NULL AND {_library('v')} AND {stack_top('v')} AND v.thumbnail_path IS NOT NULL"
+    shown = f"v.ai_kind IS NOT NULL AND {_library('v')} AND {one_per_pair('v')} AND v.thumbnail_path IS NOT NULL"
     async with conn.execute(
         f"""
         SELECT v.id AS after_id, v.ai_kind, o.id AS before_id FROM photos v
@@ -176,7 +176,7 @@ async def months(conn: aiosqlite.Connection, year: int) -> List[int]:
     async with conn.execute(
         f"""
         SELECT CAST(strftime('%m', taken_at) AS INTEGER) AS mo, COUNT(*) AS n FROM photos
-        WHERE {LIBRARY.format(a='photos')} AND {stack_top()}
+        WHERE {LIBRARY.format(a='photos')} AND {one_per_pair()}
           AND strftime('%Y', taken_at) = ?
         GROUP BY mo;
         """,

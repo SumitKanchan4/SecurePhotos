@@ -784,6 +784,8 @@ async def keep_result(
                 await photo_versions.trash_photo(conn, job["photo_id"])
             elif job["origin"] == "auto":  # A8: nobody chose yet; the app asks later.
                 await conn.execute("UPDATE photos SET choice_pending = 1 WHERE id = ?;", (new_id,))
+            elif choice == "keep_both" and not redo:  # T46: the user chose both: two tiles.
+                await conn.execute("UPDATE photos SET both_kept = 1 WHERE id = ?;", (new_id,))
         _remove_staged(job["result_path"])
         _private_info.pop(job_id, None)
         await _set(

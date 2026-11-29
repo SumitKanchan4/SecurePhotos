@@ -18,7 +18,7 @@ from pydantic import BaseModel, model_validator
 from engine.database import get_db_connection
 from engine.services.media_paths import resolve_stored_path
 from engine.services.music_service import get_track_for_mood
-from engine.services.photo_versions import stack_top
+from engine.services.photo_versions import one_per_pair
 
 
 def story_photo(alias: str) -> str:
@@ -31,7 +31,7 @@ def story_photo(alias: str) -> str:
       the year it was taken, so it never makes "this week" or a trip; it goes to "Old photos".
     """
     return (
-        f"{stack_top(alias)} AND COALESCE({alias}.is_document, 0) = 0 "
+        f"{one_per_pair(alias)} AND COALESCE({alias}.is_document, 0) = 0 "
         f"AND NOT EXISTS (SELECT 1 FROM duplicate_groups d1 JOIN duplicate_groups d2 ON d2.group_id = d1.group_id "
         f"                WHERE d1.photo_id = {alias}.id AND d2.photo_id < {alias}.id) "
         f"AND {alias}.ai_kind IS NULL "
@@ -747,7 +747,7 @@ async def generate_old_photos_story() -> Optional[StoryModel]:
         async with conn.execute(
             f"""
             SELECT id, filename, taken_at, edited_at FROM photos p
-            WHERE p.ai_kind IS NOT NULL AND p.trashed_at IS NULL AND p.is_encrypted = 0 AND {stack_top('p')}
+            WHERE p.ai_kind IS NOT NULL AND p.trashed_at IS NULL AND p.is_encrypted = 0 AND {one_per_pair('p')}
               AND COALESCE(p.is_document, 0) = 0 AND p.edited_at >= datetime('now', '-30 days')
             ORDER BY p.edited_at DESC, p.id DESC
             LIMIT 12;

@@ -8,7 +8,7 @@ Status: **Next** (to do now), **Owner decision**, **Release blocker**, **Later**
 
 ## 1.1.0 (owner, 2026-11-29): less space, same quality
 
-Branch `feat/natural-photos-and-zoom` (owner: T40–T45 in one branch).
+Branch `feat/natural-photos-and-zoom` (owner: T40–T46 in one branch).
 
 | # | Task | Status | Notes |
 |---|------|--------|-------|
@@ -18,6 +18,7 @@ Branch `feat/natural-photos-and-zoom` (owner: T40–T45 in one branch).
 | T43 | Improvements keep skin tones and texture | Done on the branch, owner to check | Cap brightness and colour change on skin; blend the face restorer with the original face. |
 | T44 | Zooming uses the whole window, like Windows Photos | Done on the branch, owner to check | Owner, 2026-11-29: zooming stays inside the photo's fitted box (the viewer clips the scaled photo to it). Zoomed photo fills the viewer; wheel and double-click zoom towards the mouse; panning stops at the photo's edges (now a fixed 450 px); the percentage is of the photo's real pixels (100% = one photo pixel per screen pixel), "Fit" when fitted. |
 | T45 | Photo pixelates at 100% | Done on the branch, owner to check | Owner, 2026-11-29: a 2014 WhatsApp photo (960×1280) stored at 2K showed blocks at 95%: its 8×8 JPEG blocks, enlarged to 16 px steps. New imports: 2K/4K/8K clean the JPEG before enlarging. Enlarged copies (JPEG gone): Optimize and the per-photo size bring them to their own size, where the grid lines up again; if a grid shows (`natural_photo.blockiness` ≥ 1.04; photos without blocks measured 1.01–1.02, enlarged copies 1.10–1.34), the brightness is cleaned with standard tables at quality 65, colour untouched. The owner's photo went from 211 KB with blocks to 101 KB without. |
+| T46 | "Keep both" shows both photos | Done on the branch, owner to check | Owner, 2026-11-29: chose Keep both and the original didn't appear in the library (it was stacked behind the copy, A8). Owner chose "Two tiles": after Keep both (What to keep, the viewer's choice bar, Keep both after a manual fix, or Restore original) the copy gets `both_kept = 1` and the original is a tile of its own beside it, original first; deleting one tile leaves the other. Pairs waiting for the choice stay one tile. Stories and highlights still one per pair (`one_per_pair`). Existing decided pairs are marked once by the migration. |
 
 ## Next phase (owner, 2026-11-21)
 

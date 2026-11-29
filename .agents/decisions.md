@@ -22,7 +22,7 @@ made is in its commit and pull request.
 
 ## Photos and videos
 - Imports copy into the library. "Remove the originals after importing" is off by default (2026-11-18).
-- Improvements are always new copies linked to the original; the original is kept while "Keep original" is on. One tile per original and its copies; deleting the tile trashes them all (2026-11-18).
+- Improvements are always new copies linked to the original; the original is kept while "Keep original" is on. One tile per original and its copies; deleting the tile trashes them all (2026-11-18). Changed 2026-11-29 (T46, owner chose "Two tiles"): after Keep both, the original and the improved photo are two tiles side by side, and deleting one leaves the other; a pair still waiting for the choice stays one tile; Stories and highlights still show the pair once.
 - Try again (approved mock-up, 2026-11-22): redoes all of a copy's fixes from the original in one job; the person compares with the current copy and chooses "Use the new one" (the current copy goes to Trash, its favourite, caption, albums and faces carry over; Undo swaps back) or "Keep the current one". Never kept automatically; the remembered keep choice doesn't apply.
 - Automatic old-photo fixes only for scans: no camera data, and grey or measurably faded. Missing camera data alone isn't enough: WhatsApp strips it from every photo (T37, 2026-11-29).
 - Originals an automatic fix replaced by mistake before 1.0.1 come back from Trash once and wait on What to keep (T39, owner 2026-11-29).

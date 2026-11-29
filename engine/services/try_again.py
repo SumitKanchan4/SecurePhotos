@@ -138,14 +138,15 @@ async def use_new(conn: aiosqlite.Connection, job: aiosqlite.Row, staged: bytes,
 
     params = json.loads(job["params"] or "{}")
     old_id = int(params["redo_of"])
-    async with conn.execute("SELECT choice_pending FROM photos WHERE id = ?;", (old_id,)) as cur:
+    async with conn.execute("SELECT choice_pending, COALESCE(both_kept, 0) FROM photos WHERE id = ?;", (old_id,)) as cur:
         old = await cur.fetchone()
     if old is None:
         raise photo_versions.VersionError("The photo you had no longer exists.")
     new_id = await photo_versions.create_version(
         conn, job["photo_id"], staged, kind, carried_params(params), key, details_from=old_id
     )
-    await conn.execute("UPDATE photos SET choice_pending = ? WHERE id = ?;", (old[0] or 0, new_id))
+    # The new copy takes the old one's place: still waiting for a choice, or kept both (T46).
+    await conn.execute("UPDATE photos SET choice_pending = ?, both_kept = ? WHERE id = ?;", (old[0] or 0, old[1], new_id))
     await photo_versions.trash_photo(conn, old_id)
     await conn.commit()
     return {"photo_id": new_id, "replaced_id": old_id}

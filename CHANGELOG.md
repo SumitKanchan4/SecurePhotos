@@ -17,6 +17,7 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **Faces keep their skin tone and texture.** "Sharpen blurry faces" now adds only detail: the skin's colour and light come from the photo, and some of its natural grain stays.
 - **"Fix faded colours" leaves skin tones nearly as they are,** while other colours come back.
 - **Old photos are cleaned before they are fixed,** so fixing colours doesn't bring out compression blocks.
+- **"Keep both" shows both photos in your library,** side by side, original first. Before, the original was hidden behind the improved photo. Deleting one of them leaves the other. Photos you kept both of earlier show both too. Stories still show each photo once.
 
 ### Zoom like Windows Photos
 - Zooming uses the whole viewer, not just the photo's frame. The mouse wheel and double-click zoom towards the mouse, dragging stops at the photo's edges, and the percentage is of the photo's real pixels (100% = actual size).
