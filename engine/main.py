@@ -125,6 +125,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         from engine.services.face_scan_worker import rescan_videos_for_faces
 
         asyncio.create_task(rescan_videos_for_faces())
+        # Once per grouping rule (T50, 2026-11-29): faces are regrouped so one look-alike face
+        # no longer chains different people into one group. Names are never touched.
+        from engine.services.face_clustering_service import regroup_if_rule_changed
+
+        asyncio.create_task(regroup_if_rule_changed())
         # Thumbnails/previews nothing uses any more (left by rewritten photos; 2026-11-19).
         from engine.services.storage_cleanup import sweep_unused_files
 

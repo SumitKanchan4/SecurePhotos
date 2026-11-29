@@ -5,6 +5,8 @@
  * accurate (one suggestion at a time), everyone else in a grid, and "Who is this?"
  * cards for unnamed face groups: type a name once and every photo of that group is
  * tagged. A name that matches someone already named adds the group to that person.
+ * Each card shows the group's main face and up to three others, as different from each
+ * other as possible, so a group that holds two people shows it before it is named (T50).
  * Split out of PeopleView.tsx (Q5); the person page stays there.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -39,6 +41,11 @@ const SuggestionSide: React.FC<{ title: string; count: number; faces: (number | 
     </figure>
   );
 };
+
+/** The faces of an unnamed group shown next to its main face: up to three others (T50). */
+export function otherFaces(cluster: UnlabeledClusterItem): number[] {
+  return (cluster.anchor_face_ids ?? []).filter((id) => id !== cluster.medoid_face_id).slice(0, 3);
+}
 
 export function photoCountLabel(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "photo" : "photos"}`;
@@ -394,6 +401,24 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                         <Face faceId={cluster.medoid_face_id} size={48} />
                       </button>
                       <div className="people-unnamed-fields">
+                        {/* T50: more of the group, as different as possible, so a group that
+                            holds two people shows it before the name reaches every photo. */}
+                        {otherFaces(cluster).length > 0 && (
+                          <div className="people-unnamed-more">
+                            {otherFaces(cluster).map((faceId) => (
+                              <button
+                                key={faceId}
+                                type="button"
+                                className="people-unnamed-face"
+                                title="See this face in its photo"
+                                aria-label="See this face in its photo"
+                                onClick={() => onInspectFace(faceId)}
+                              >
+                                <Face faceId={faceId} size={30} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <label className="people-unnamed-label">
                           <span>
                             {photoCountLabel(cluster.photo_count)}

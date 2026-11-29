@@ -477,6 +477,16 @@ CREATE TABLE IF NOT EXISTS person_face_rejections (
     PRIMARY KEY (person_id, face_id)
 );
 
+-- "Yes, this is them" answers from Check photos on a person's page (T50, 2026-11-29).
+-- A face the owner kept on a person is never offered for checking again. The answer
+-- moves with the face when a photo's faces are found again (save_scanned_faces).
+CREATE TABLE IF NOT EXISTS person_face_confirmations (
+    person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (person_id, face_id)
+);
+
 -- ── 21. Self-Healing Relational Cascade Triggers ────────────────────────────
 -- Automatically purge video queue item when parent photo is deleted anywhere
 CREATE TRIGGER IF NOT EXISTS trg_photos_delete_purge_video_queue

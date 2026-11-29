@@ -278,6 +278,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
           }}
           onOpenPhotos={(list, index) => onOpenPhotos?.(list, index)}
           onToggleFavorite={onToggleFavorite}
+          onInspectFace={handleInspectFace}
         />
       ) : (
         /* Main view (redesign R5): close ones, "Same person?", everyone, "Who is this?" */
