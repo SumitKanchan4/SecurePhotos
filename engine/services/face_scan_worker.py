@@ -48,18 +48,22 @@ NAME_CARRY_OVER_IOU = 0.4
 DISMISSED_IOU = 0.4
 
 
-async def dismiss_faces(conn, face_ids) -> int:
-    """'Not a face': removes unnamed faces and remembers where they were, so a rescan of the
-    photo never adds them again. Named faces are left alone. The caller commits and removes
-    the crop images. Returns how many were removed."""
+async def dismiss_faces(conn, face_ids, reason: str = "not_a_face") -> int:
+    """'Not a face' or 'Someone I won't name': removes unnamed faces and remembers where they
+    were, so a rescan of the photo never adds them again. Named faces are left alone.
+
+    ``reason`` is ``not_a_face`` or ``not_named`` (T54: photos where someone not to be named is
+    a main face stay out of stories and collages; see engine/services/photo_people.py). The
+    caller commits and removes the crop images. Returns how many were removed.
+    """
     ids = [int(i) for i in face_ids]
     if not ids:
         return 0
     marks = ",".join("?" * len(ids))
     await conn.execute(
-        f"""INSERT INTO face_dismissals (photo_id, box_x, box_y, box_w, box_h)
-            SELECT photo_id, box_x, box_y, box_w, box_h FROM faces WHERE id IN ({marks}) AND person_id IS NULL;""",
-        ids,
+        f"""INSERT INTO face_dismissals (photo_id, box_x, box_y, box_w, box_h, reason)
+            SELECT photo_id, box_x, box_y, box_w, box_h, ? FROM faces WHERE id IN ({marks}) AND person_id IS NULL;""",
+        (reason, *ids),
     )
     cur = await conn.execute(f"DELETE FROM faces WHERE id IN ({marks}) AND person_id IS NULL;", ids)
     return cur.rowcount

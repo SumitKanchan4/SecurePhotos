@@ -174,11 +174,14 @@ CREATE TABLE IF NOT EXISTS story_dismissals (
 
 -- Owner feedback 2026-11-18: places the owner said are not a face (a cushion, feet);
 -- a later scan of the photo never adds them again.
+-- reason (T54, 2026-11-29): 'not_named' (someone the owner won't name; their photos stay out
+-- of stories and collages) or 'not_a_face'. NULL (hidden before) counts as 'not_named'.
 CREATE TABLE IF NOT EXISTS face_dismissals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
     box_x REAL NOT NULL, box_y REAL NOT NULL, box_w REAL NOT NULL, box_h REAL NOT NULL,
-    dismissed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    dismissed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_face_dismissals_photo ON face_dismissals (photo_id);
 
@@ -637,6 +640,13 @@ async def _apply_one_time_migrations(conn: aiosqlite.Connection) -> None:
         face_cols = {row["name"] for row in await cursor.fetchall()}
     if "embedding_model" not in face_cols:
         await conn.execute("ALTER TABLE faces ADD COLUMN embedding_model TEXT;")
+        await conn.commit()
+
+    # T54: why a place was hidden ('not_named' or 'not_a_face'; see engine/services/photo_people.py).
+    async with conn.execute("PRAGMA table_info(face_dismissals);") as cursor:
+        dismissal_cols = {row["name"] for row in await cursor.fetchall()}
+    if "reason" not in dismissal_cols:
+        await conn.execute("ALTER TABLE face_dismissals ADD COLUMN reason TEXT;")
         await conn.commit()
 
     # H9: People moved to permissively licensed models (YuNet + SFace). Re-scan every

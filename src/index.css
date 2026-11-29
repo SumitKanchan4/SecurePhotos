@@ -1391,6 +1391,8 @@ html, body, #root {
 .people-menu strong { font-size: 13px; font-weight: 600; }
 .people-menu small { font-size: 11px; color: var(--text-secondary); }
 .people-menu-danger strong { color: var(--accent-danger); }
+/* The "Who is this?" card's × asks why (T54): right under the small × button. */
+.people-unnamed .people-menu { top: 30px; }
 
 .people-section { display: flex; flex-direction: column; gap: 12px; }
 .people-section-title {

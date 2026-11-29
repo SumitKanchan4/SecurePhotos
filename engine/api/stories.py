@@ -42,6 +42,9 @@ logger = logging.getLogger("securephotos.api.stories")
 
 # Photos per story sent with the list, for the Stories page's moving cover.
 STORY_PREVIEW_PHOTOS = 4
+# A story's photo is shown only while it is in the library: not in Trash, not in the vault
+# (T55, owner 2026-11-29: deleted photos kept playing, and a photo moved to the vault could too).
+SHOWN_SLIDE = "{a}.trashed_at IS NULL AND COALESCE({a}.is_encrypted, 0) = 0"
 
 router = APIRouter(prefix="/api/stories", tags=["Stories"])
 
@@ -98,17 +101,21 @@ async def list_stories(
         elif ephemeral_only:
             where_clause = "WHERE COALESCE(s.is_saved, 0) = 0"
 
+        # T55 (owner, 2026-11-29): only photos still in the library count. A photo in Trash or
+        # the vault leaves the story; a story with fewer than 2 photos left isn't listed (it
+        # comes back if its photos are restored from Trash).
         query = f"""
             SELECT s.id, s.title, s.story_type, s.vibe_mood, s.music_track_path, s.cover_photo_id,
                    COALESCE(s.is_saved, 0) as is_saved, s.created_at,
-                   COUNT(si.id) as slides_count,
+                   COUNT(sp.id) as slides_count,
                    MIN(sp.taken_at) as first_taken_at,
                    MAX(sp.taken_at) as last_taken_at
             FROM stories s
             LEFT JOIN story_items si ON si.story_id = s.id
-            LEFT JOIN photos sp ON sp.id = si.photo_id
+            LEFT JOIN photos sp ON sp.id = si.photo_id AND {SHOWN_SLIDE.format(a='sp')}
             {where_clause}
             GROUP BY s.id
+            HAVING COUNT(sp.id) >= 2
             ORDER BY s.is_saved DESC, s.created_at DESC
             LIMIT ? OFFSET ?;
         """
@@ -117,12 +124,13 @@ async def list_stories(
 
         # A few photos per story, in story order, for the page's moving cover (round 2, #8).
         previews: dict = {}
+        shown_covers: set = set()
         ids = [r["id"] for r in rows]
         if ids:
             marks = ",".join("?" * len(ids))
             async with conn.execute(
                 f"""SELECT si.story_id, si.photo_id FROM story_items si JOIN photos p ON p.id = si.photo_id
-                    WHERE si.story_id IN ({marks}) AND p.trashed_at IS NULL AND COALESCE(p.is_encrypted, 0) = 0
+                    WHERE si.story_id IN ({marks}) AND {SHOWN_SLIDE.format(a='p')}
                       AND (p.mime_type IS NULL OR p.mime_type NOT LIKE 'video/%')
                     ORDER BY si.story_id, si.sort_order;""",
                 ids,
@@ -131,10 +139,21 @@ async def list_stories(
                     shown = previews.setdefault(item["story_id"], [])
                     if len(shown) < STORY_PREVIEW_PHOTOS:
                         shown.append(item["photo_id"])
+            # A cover in Trash or the vault is replaced by the story's first photo still shown.
+            covers = [r["cover_photo_id"] for r in rows if r["cover_photo_id"]]
+            if covers:
+                async with conn.execute(
+                    f"SELECT id FROM photos p WHERE p.id IN ({','.join('?' * len(covers))}) AND {SHOWN_SLIDE.format(a='p')};",
+                    covers,
+                ) as cursor:
+                    shown_covers = {c["id"] for c in await cursor.fetchall()}
 
         stories = []
         for r in rows:
             mood = r["vibe_mood"] or "acoustic"
+            cover = r["cover_photo_id"]
+            if cover not in shown_covers:
+                cover = (previews.get(r["id"]) or [None])[0]
             stories.append(
                 StoryModel(
                     id=r["id"],
@@ -143,7 +162,7 @@ async def list_stories(
                     vibe_mood=mood,
                     music_track_path=r["music_track_path"],
                     audio_url=mood_urls.get(mood),
-                    cover_photo_id=r["cover_photo_id"],
+                    cover_photo_id=cover,
                     is_saved=bool(r["is_saved"]),
                     slides_count=r["slides_count"],
                     first_taken_at=str(r["first_taken_at"]) if r["first_taken_at"] else None,
@@ -420,7 +439,7 @@ async def get_story(story_id: int) -> StoryModel:
                    p.mime_type, strftime('%Y', p.taken_at) as yr
             FROM story_items si
             JOIN photos p ON si.photo_id = p.id
-            WHERE si.story_id = ?
+            WHERE si.story_id = ? AND """ + SHOWN_SLIDE.format(a="p") + """
             ORDER BY si.sort_order ASC;
             """,
             (story_id,),

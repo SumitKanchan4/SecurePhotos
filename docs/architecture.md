@@ -222,6 +222,7 @@ sequenceDiagram
 ```
 
 - Every library view, search, album and face group leaves out trashed photos (`trashed_at IS NULL`).
+- A story keeps its list of photos, but only those still in the library are counted, shown and played (`SHOWN_SLIDE` in `engine/api/stories.py`): a photo in Trash or the vault leaves it, and comes back with Restore. A story with fewer than 2 photos left isn't listed; its cover moves to its first photo still shown. Collage ideas are made fresh each time, so they never use a deleted photo; a collage already saved is a photo of its own and stays as saved. The Stories page reloads on `photos-changed`.
 - A photo and its improved copies are deleted and restored together.
 - Rows are deleted before files, so a crash can leave a stray file but never a row pointing at a missing one.
 
@@ -237,6 +238,8 @@ The Dashboard reads, it never changes anything. Besides the counts (`GET /api/sy
 - **Trash:** how many items and their size, for "Empty Trash" under Worth doing.
 
 Vault photos are never included. Storage detail lives in Settings › Storage; the Dashboard keeps one line.
+
+**Who stories and collages show** (T53, T54, 2026-11-29): stories (`story_photo`), the "On this day" tile and collage ideas (`collage_photo`) leave out photos where one of the main faces is someone unnamed or hidden as "Someone I won't name" (`engine/services/photo_people.py`; a main face is at least 40% of the size of the photo's biggest face). A place hidden as "Not a face" never keeps a photo out; places hidden before the choice existed count as not to be named. "Moments with {name}" uses up to 4 photos where the person is clearly in it (their face at least 7% of the photo's width, sharp, and one of the main faces), favourites first, one per day; collage ideas never use a saved collage, a later duplicate or an original next to its improved copy.
 
 ### 3.9 Updates
 
