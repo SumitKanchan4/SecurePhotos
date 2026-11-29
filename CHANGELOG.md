@@ -4,6 +4,21 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+### People
+- **Photos of other people no longer end up under someone's name.** One blurry face that looked a little like two people joined them into one group, and naming the group gave every photo in it that name. Groups now join only when their faces really match. Your faces are regrouped once when you start this version; the names you gave stay as they are.
+- **Check photos** on a person's page. When some of their photos look different from the rest, a note offers to check them, one group at a time: "Yes, {name}", "Not {name}" or Skip. Tap a face to leave it out of the answer, or tap its eye to see it in its photo. Both answers are remembered, and photos you take off wait in "Who is this?" to be named.
+- **"Who is this?" shows four faces of each group,** as different from each other as possible, so you can see if a group holds more than one person before you name it.
+- **Naming a group never renames photos that already have a name.**
+- **"Not {name}" is remembered,** so "Same person?" doesn't offer those photos back.
+- **Name suggestions** when you name a face: everyone you've named, with their face, under Family, Friends, Relatives, Colleagues and Acquaintances, A to Z within each. Type to narrow the list.
+- **Hiding a group asks why.** "Someone I won't name" also keeps their photos out of stories and collages; "Not a face" is for a toy, a cushion or a picture. Groups you hid before count as people you won't name.
+
+### Stories and collages
+- **Download a story as a video with its music,** from the story player or a saved story. It is made on your computer (about half a minute for a one-minute story) and saved to your Downloads folder. Tall phone photos are shown whole.
+- **Deleted photos leave stories straight away,** and a photo moved to the vault never shows in a story. A story with fewer than 2 photos left is hidden until you restore them from Trash.
+- **"Moments with {name}" collages show the person clearly:** up to 4 photos where their face is big and sharp, from different days, without near-copies.
+- **Stories and collages leave out photos where someone you haven't named, or won't name, is one of the main people.**
+
 ## [1.1.0] - 2026-11-29
 
 ### Clearer photos that take less space
