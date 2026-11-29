@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../store/useAppStore";
 import type { MusicTrackItem, StoryModel, SuggestedCollage } from "../../types";
@@ -133,6 +133,32 @@ describe("StoriesView", () => {
     });
     expect(screen.queryByText("Goa sunsets")).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Newest story: Through the years: Asha" })).toBeInTheDocument();
+  });
+
+  it("downloads a saved story as a video: made on this computer, with progress, then saved (T52)", async () => {
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(`${this.getAttribute("download")} ${this.href}`);
+    });
+    mockEngine({
+      ...routes,
+      "POST /api/stories/3/video": { state: "making", progress: 0.4 },
+      "GET /api/stories/3/video": { state: "ready", progress: 1 },
+    });
+    render(<StoriesView onPlayStory={vi.fn()} onNavigate={vi.fn()} />);
+    const download = await screen.findByRole("button", { name: "Download Kerala road trip as a video" });
+    await act(async () => {
+      fireEvent.click(download);
+    });
+    expect(screen.getByRole("button", { name: "Making video · 40%: Kerala road trip" })).toBeDisabled();
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith(
+      "Making a video of Kerala road trip. It goes to your Downloads folder when it's ready.",
+      "info",
+    );
+    await waitFor(() => expect(saved).toEqual(["Kerala road trip.mp4 http://127.0.0.1:50123/api/stories/3/video/file"]), { timeout: 3000 });
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Saved Kerala road trip as a video to your Downloads folder.", "success");
+    expect(screen.getByRole("button", { name: "Download Kerala road trip as a video" })).toBeEnabled();
+    click.mockRestore();
   });
 
   it("saving moves a story to Saved, unsaving moves it back, hiding removes it", async () => {

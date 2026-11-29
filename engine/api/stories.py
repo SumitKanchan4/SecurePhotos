@@ -37,6 +37,7 @@ from engine.services.stories_service import (
     prune_ephemeral_stories,
     toggle_save_story,
 )
+from engine.services.story_video_service import ready_video, start_video, video_state
 
 logger = logging.getLogger("securephotos.api.stories")
 
@@ -500,3 +501,41 @@ async def save_story_toggle(story_id: int, payload: SaveStoryRequest):
             detail=f"Story with ID {story_id} was not found.",
         )
     return await get_story(story_id)
+
+
+# ── 4. Story video to download (T52) ─────────────────────────────────────────
+
+@router.post("/{story_id}/video", status_code=status.HTTP_200_OK)
+async def make_story_video(story_id: int) -> dict:
+    """Starts making the story's video (or says it is ready): ``{state, progress, error}``.
+
+    ``state`` is ``waiting`` (other heavy work first), ``making``, ``ready`` or ``failed``.
+    """
+    state = await start_video(story_id)
+    if state is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Story with ID {story_id} was not found.")
+    return state
+
+
+@router.get("/{story_id}/video", status_code=status.HTTP_200_OK)
+async def story_video_progress(story_id: int) -> dict:
+    """How the story's video is coming along (``none`` until it is asked for)."""
+    return await video_state(story_id)
+
+
+@router.get("/{story_id}/video/file", status_code=status.HTTP_200_OK)
+async def download_story_video(story_id: int) -> FileResponse:
+    """The finished video, as a download named after the story."""
+    path = await ready_video(story_id)
+    if path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The video isn't ready.")
+    conn = await get_db_connection()
+    try:
+        async with conn.execute("SELECT title FROM stories WHERE id = ?;", (story_id,)) as cur:
+            row = await cur.fetchone()
+    finally:
+        await conn.close()
+    # Windows can't have \ / : * ? " < > | in a file name.
+    cleaned = "".join(c if c not in '\\/:*?"<>|' else " " for c in (row["title"] if row else ""))
+    title = " ".join(cleaned.split()) or "Story"
+    return FileResponse(path, media_type="video/mp4", filename=f"{title}.mp4")

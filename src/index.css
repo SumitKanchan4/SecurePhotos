@@ -2737,6 +2737,8 @@ html, body, #root {
 }
 .sto-action.is-on { background: var(--accent-fill); color: var(--on-accent); }
 .sto-card-actions:has(.is-on) { opacity: 1; }
+/* A story video being made (T52): its spinner stays in view. */
+.sto-card-actions:has(.is-busy) { opacity: 1; }
 .sto-action:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
 .sto-collages { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .sto-collage { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 16px; border: 1px solid var(--glass-border); background: var(--bg-surface); }
