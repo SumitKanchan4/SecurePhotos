@@ -202,6 +202,48 @@ describe("PeopleOverview", () => {
     expect(onInspectFace).toHaveBeenCalledWith(602);
   });
 
+  it("suggests names Family first, then Friends and the rest, A to Z within each, with faces (T51)", async () => {
+    const people = [
+      person(1, "Zoya", 10, false, "Family"),
+      person(2, "Rahul", 900, true, "Friends"),
+      person(3, "anil", 5, false, "Family"),
+      person(4, "Tara", 40, false, "Colleagues"),
+      person(5, "Bela", 2, false), // No relationship: Friends, as on the person page.
+      person(6, "Om", 1, false, "Sibling"), // An older word: Family.
+    ];
+    const calls = mockEngine({ "GET /api/people/merge-suggestions": [], "POST /api/people/tag-cluster": { photos_tagged: 58 } });
+    renderOverview({ people, clusters: [CLUSTERS[0]] });
+    const input = screen.getByRole("combobox", { name: "Name for this face (58 photos)" });
+    fireEvent.focus(input);
+    const list = screen.getByRole("listbox", { name: "People already named" });
+    const groups = within(list).getAllByRole("group").map((g) => [g.getAttribute("aria-label"), within(g).getAllByRole("option").map((o) => o.textContent)]);
+    expect(groups).toEqual([
+      ["Family", ["anil", "Om", "Zoya"]],
+      ["Friends", ["Bela", "Rahul"]],
+      ["Colleagues", ["Tara"]],
+    ]);
+    expect(within(list).getAllByRole("option")[0].querySelector("img")).not.toBeNull(); // Each name has its face.
+
+    // Typing narrows it: a word starting with the text comes first in its group.
+    fireEvent.change(input, { target: { value: "ra" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Rahul", "Tara"]);
+    // ↓ and Enter pick a name instead of saving the card.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("Rahul");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(screen.getByText("58 photos · adds to Rahul")).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith("/tag-cluster"))).toBe(false);
+
+    // A click picks too; Escape closes the list.
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("option", { name: /Tara/ }));
+    expect(input).toHaveValue("Tara");
+    fireEvent.change(input, { target: { value: "z" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
   it("filters by its own search field and hides naming while searching", async () => {
     mockEngine({ "GET /api/people/merge-suggestions": [SUGGESTION] });
     // Text typed on the Search page never filters this page (no hidden filters, R9c).

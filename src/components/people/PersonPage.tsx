@@ -18,8 +18,7 @@ import { AlbumSlideshowModal } from "../AlbumSlideshowModal";
 import { storySpan } from "../stories/storiesFormat";
 import { Face } from "./PeopleOverview";
 import { checkNote, PersonCheckView } from "./PersonCheck";
-
-export const RELATIONSHIPS = ["Family", "Friends", "Relatives", "Colleagues", "Acquaintances"];
+import { RELATIONSHIPS } from "./peopleFormat";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 

@@ -1518,7 +1518,19 @@ html, body, #root {
 .people-unnamed-face:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
 .people-unnamed-more { display: flex; gap: 4px; }
 .people-unnamed-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.people-unnamed-label span { font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Name suggestions under the name box (T51): faces under relationship headings. */
+.people-name-field { position: relative; display: flex; flex-direction: column; }
+.people-suggest {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20;
+  max-height: 264px; overflow-y: auto; padding: 6px;
+  border-radius: 14px; border: 1px solid var(--glass-border); background: var(--bg-surface);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+}
+.people-suggest-head { padding: 8px 8px 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.people-suggest-option { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.people-suggest-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-suggest-option.is-active { background: var(--glass-pill-bg); }
+.people-unnamed-label > span { font-size: 11px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .people-unnamed-label input {
   width: 100%;
   box-sizing: border-box;

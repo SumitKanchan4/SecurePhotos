@@ -15,7 +15,8 @@ import type { FaceScanStatus, MergeSuggestion, PersonItem, UnlabeledClusterItem 
 import { useAppStore } from "../../store/useAppStore";
 import { InlineSearch } from "../ui/InlineSearch";
 import { apiFetch, getApiUrl } from "../../services/api";
-import { RELATIONSHIPS } from "./PersonPage";
+import { NameCombobox } from "./NameCombobox";
+import { RELATIONSHIPS } from "./peopleFormat";
 
 const WHO_IS_THIS_PREVIEW = 6;
 
@@ -372,11 +373,6 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
           {clusters.length > 0 && !searching && (
             <section className="people-section" aria-labelledby="people-who">
               <h2 id="people-who" className="people-section-title">Who is this?</h2>
-              <datalist id="people-names">
-                {people.map((p) => (
-                  <option key={p.id} value={p.name} />
-                ))}
-              </datalist>
               <div className="people-unnamed-grid">
                 {visibleUnnamed.map((cluster) => {
                   const draft = drafts[cluster.cluster_id] ?? "";
@@ -419,20 +415,15 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                             ))}
                           </div>
                         )}
-                        <label className="people-unnamed-label">
-                          <span>
-                            {photoCountLabel(cluster.photo_count)}
-                            {existing ? ` · adds to ${existing.name}` : ""}
-                          </span>
-                          <input
-                            list="people-names"
-                            placeholder="Add a name"
-                            aria-label={`Name for this face (${photoCountLabel(cluster.photo_count)})`}
-                            value={draft}
-                            disabled={busy}
-                            onChange={(e) => setDrafts((prev) => ({ ...prev, [cluster.cluster_id]: e.target.value }))}
-                          />
-                        </label>
+                        <NameCombobox
+                          id={`name-${cluster.cluster_id}`}
+                          caption={`${photoCountLabel(cluster.photo_count)}${existing ? ` · adds to ${existing.name}` : ""}`}
+                          label={`Name for this face (${photoCountLabel(cluster.photo_count)})`}
+                          value={draft}
+                          disabled={busy}
+                          people={people}
+                          onChange={(value) => setDrafts((prev) => ({ ...prev, [cluster.cluster_id]: value }))}
+                        />
                         {/* Under the name, the same width and look as the name box (owner feedback
                             2026-11-18: side by side squeezed the name and didn't line up). */}
                         {draft.trim() && !existing && !busy && (
