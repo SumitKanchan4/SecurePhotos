@@ -179,14 +179,22 @@ describe("PeopleOverview", () => {
     expect(JSON.parse(String(post?.init?.body))).toEqual({ cluster_id: "cluster_4", name: "Meera", relationship_type: "Family" });
   });
 
-  it("hides a group that isn't a person, and opens a face in its photo", async () => {
+  it("hides a group, asking why: someone not to be named or not a face (T54), and opens a face in its photo", async () => {
     const calls = mockEngine({ "GET /api/people/merge-suggestions": [] });
     const { onInspectFace, onRefresh } = renderOverview();
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide this group" })[1]);
+    const menu = screen.getByRole("menu", { name: "Hide this group" });
+    expect(within(menu).getByText("Their photos stay out of stories and collages")).toBeInTheDocument();
     await act(async () => {
-      fireEvent.click(screen.getAllByRole("button", { name: "Not a person" })[1]);
+      fireEvent.click(within(menu).getByRole("menuitem", { name: /Someone I won't name/ }));
     });
-    expect(calls.some((c) => c.url.endsWith("/api/people/clusters/cluster_5/dismiss") && c.init?.method === "POST")).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/api/people/clusters/cluster_5/dismiss?reason=not_named") && c.init?.method === "POST")).toBe(true);
     expect(onRefresh).toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide this group" })[0]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: /Not a face/ }));
+    });
+    expect(calls.some((c) => c.url.endsWith("/api/people/clusters/cluster_4/dismiss?reason=not_a_face"))).toBe(true);
     fireEvent.click(screen.getAllByRole("button", { name: "See this face in its photo" })[0]);
     expect(onInspectFace).toHaveBeenCalledWith(400);
   });

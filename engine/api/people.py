@@ -24,6 +24,7 @@ from engine.services.person_check_service import (
     refresh_person,
     take_faces_off,
 )
+from engine.services.photo_people import DISMISSAL_REASONS, NOT_A_FACE
 from engine.services.face_scan_worker import (
     dismiss_faces,
     get_scan_status,
@@ -610,8 +611,11 @@ async def tag_medoid_cluster(payload: TagClusterRequest) -> dict:
 
 
 @router.post("/clusters/{cluster_id}/dismiss", status_code=status.HTTP_200_OK)
-async def dismiss_unlabeled_cluster(cluster_id: str) -> dict:
-    """Dismisses a false-positive cluster (e.g. shoe, artifact, or unwanted face), deleting its face records."""
+async def dismiss_unlabeled_cluster(cluster_id: str, reason: str = NOT_A_FACE) -> dict:
+    """Hides an unnamed group from "Who is this?": "Not a face" (a shoe, a toy) or "Someone I
+    won't name" (``reason=not_named``: their photos also stay out of stories and collages, T54)."""
+    if reason not in DISMISSAL_REASONS:
+        raise HTTPException(status_code=400, detail="Unknown reason.")
     conn = await get_db_connection()
     try:
         thumbnails_dir = get_face_thumbnails_dir()
@@ -622,7 +626,7 @@ async def dismiss_unlabeled_cluster(cluster_id: str) -> dict:
             rows = await cur.fetchall()
 
         # Remembered (owner feedback 2026-11-18): a rescan never adds these places again.
-        deleted_count = await dismiss_faces(conn, [r["id"] for r in rows])
+        deleted_count = await dismiss_faces(conn, [r["id"] for r in rows], reason)
         await conn.commit()
         for r in rows:
             (thumbnails_dir / f"{r['id']}.webp").unlink(missing_ok=True)

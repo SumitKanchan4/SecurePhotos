@@ -164,6 +164,17 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
     return () => window.removeEventListener("stories-changed", onChange);
   }, [loadStories]);
 
+  useEffect(() => {
+    // T55 (owner, 2026-11-29): a photo deleted, restored or moved to the vault (for example from
+    // the viewer opened here) leaves or rejoins stories and collage ideas straight away.
+    const onPhotos = () => {
+      loadStories();
+      loadCollages();
+    };
+    window.addEventListener("photos-changed", onPhotos);
+    return () => window.removeEventListener("photos-changed", onPhotos);
+  }, [loadStories, loadCollages]);
+
   const makeStories = async () => {
     setMaking(true);
     const before = new Set((forYou ?? []).map((s) => s.id));

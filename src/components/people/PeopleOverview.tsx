@@ -119,6 +119,8 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
   const [busyCluster, setBusyCluster] = useState<string | null>(null);
   const [showAllUnnamed, setShowAllUnnamed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The "Who is this?" card whose × menu is open (T54).
+  const [hidingCluster, setHidingCluster] = useState<string | null>(null);
 
   const loadSuggestions = useCallback(async () => {
     try {
@@ -203,10 +205,13 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
     }
   };
 
-  const notAPerson = async (cluster: UnlabeledClusterItem) => {
+  // T54 (owner, 2026-11-29): the × asks why. "Someone I won't name" also keeps their photos out
+  // of stories and collages; "Not a face" is for a toy, a cushion or a picture.
+  const hideGroup = async (cluster: UnlabeledClusterItem, reason: "not_named" | "not_a_face") => {
+    setHidingCluster(null);
     setBusyCluster(cluster.cluster_id);
     try {
-      const res = await apiFetch(`/api/people/clusters/${cluster.cluster_id}/dismiss`, { method: "POST" });
+      const res = await apiFetch(`/api/people/clusters/${cluster.cluster_id}/dismiss?reason=${reason}`, { method: "POST" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       await onRefresh();
     } catch (err) {
@@ -449,15 +454,34 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                           Save
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          className="people-dismiss-btn"
-                          aria-label="Not a person"
-                          title="Not a person: hide this group"
-                          onClick={() => notAPerson(cluster)}
-                        >
-                          <X size={14} />
-                        </button>
+                        <div className="people-menu-anchor">
+                          <button
+                            type="button"
+                            className="people-dismiss-btn"
+                            aria-label="Hide this group"
+                            title="Hide this group"
+                            aria-haspopup="menu"
+                            aria-expanded={hidingCluster === cluster.cluster_id}
+                            onClick={() => setHidingCluster((v) => (v === cluster.cluster_id ? null : cluster.cluster_id))}
+                          >
+                            <X size={14} />
+                          </button>
+                          {hidingCluster === cluster.cluster_id && (
+                            <>
+                              <div className="people-menu-backdrop" onClick={() => setHidingCluster(null)} />
+                              <div className="people-menu" role="menu" aria-label="Hide this group">
+                                <button type="button" role="menuitem" onClick={() => hideGroup(cluster, "not_named")}>
+                                  <strong>Someone I won't name</strong>
+                                  <small>Their photos stay out of stories and collages</small>
+                                </button>
+                                <button type="button" role="menuitem" onClick={() => hideGroup(cluster, "not_a_face")}>
+                                  <strong>Not a face</strong>
+                                  <small>A toy, a cushion or a picture</small>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
                       )}
                     </form>
                   );

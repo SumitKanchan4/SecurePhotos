@@ -8,12 +8,82 @@ geometric layouts (Mosaic, Hero Grid 1+4, and Geometric Treemap).
 import datetime
 import hashlib
 import logging
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import aiosqlite
 from PIL import Image, ImageOps, ImageFilter
 
+from engine.services.photo_people import MAIN_FACE_SHARE, only_named_main_faces
+from engine.services.photo_versions import one_per_pair
+from engine.services.stories_service import first_of_duplicates
+
 logger = logging.getLogger("securephotos.collage_service")
+
+# "Moments with {name}" (T53, owner 2026-11-29: the person was in only one or two of the photos).
+# A photo counts only when the person is clearly in it: their face is at least this share of the
+# photo's width/height (about a passport photo's face in a group shot), sharp enough, and one of
+# the photo's main faces. Up to PERSON_PHOTOS photos, each from a different day.
+CLEAR_FACE_SIDE = 0.07
+CLEAR_FACE_QUALITY = 0.4
+PERSON_PHOTOS = 4
+
+
+def collage_photo(alias: str) -> str:
+    """SQL condition: a photo a collage idea may use.
+
+    In the library (not Trash, not the vault), a photo (not a video or a document), what the
+    library shows (never an original next to its improved copy), the first of its duplicates,
+    not a saved collage itself, and no main face of someone the owner hasn't named or won't name
+    (T54, owner 2026-11-29).
+    """
+    return (
+        f"{alias}.trashed_at IS NULL AND {alias}.is_encrypted = 0 "
+        f"AND ({alias}.mime_type IS NULL OR {alias}.mime_type NOT LIKE 'video/%') "
+        f"AND COALESCE({alias}.is_document, 0) = 0 AND {one_per_pair(alias)} AND {first_of_duplicates(alias)} "
+        f"AND NOT EXISTS (SELECT 1 FROM photo_album ca JOIN albums cal ON cal.id = ca.album_id "
+        f"                WHERE ca.photo_id = {alias}.id AND LOWER(cal.name) = 'collages') "
+        f"AND {only_named_main_faces(alias)}"
+    )
+
+
+def pick_person_photos(faces: List[Dict[str, Any]], photo_map: Dict[int, Dict[str, Any]], limit: int = PERSON_PHOTOS) -> List[int]:
+    """The photos for "Moments with {name}", best first.
+
+    Args:
+        faces: The person's faces: ``photo_id``, ``area`` (share of the photo), ``quality`` and
+            ``biggest`` (area of the photo's biggest face).
+        photo_map: Photos a collage may use, by id (``is_favorite``, ``taken_at``).
+        limit: How many photos at most.
+
+    Returns:
+        Photo ids where the person is clearly in it: favourites first, then the biggest, sharpest
+        faces, one photo per day.
+    """
+    clear = [
+        f for f in faces
+        if f["photo_id"] in photo_map
+        and math.sqrt(max(f["area"], 0.0)) >= CLEAR_FACE_SIDE
+        and f["quality"] >= CLEAR_FACE_QUALITY
+        and f["area"] >= MAIN_FACE_SHARE * f["biggest"]
+    ]
+    clear.sort(key=lambda f: (
+        not photo_map[f["photo_id"]].get("is_favorite"),
+        -(math.sqrt(f["area"]) * f["quality"]),
+        -f["photo_id"],
+    ))
+    chosen: List[int] = []
+    days: set = set()
+    for f in clear:
+        pid = f["photo_id"]
+        day = str(photo_map[pid].get("taken_at") or "")[:10] or f"undated-{pid}"
+        if pid in chosen or day in days:
+            continue
+        chosen.append(pid)
+        days.add(day)
+        if len(chosen) == limit:
+            break
+    return chosen
 
 
 def determine_collage_taken_at(
@@ -256,14 +326,15 @@ async def generate_intelligent_collages(conn: aiosqlite.Connection) -> List[Dict
     """
     conn.row_factory = aiosqlite.Row
 
-    # 1. Fetch active, un-trashed, un-encrypted photos (excluding raw video containers)
+    # 1. Photos a collage may use (see collage_photo). `dated`: its date is when it was taken, so
+    # it can join a day's collage (an old print brought back carries its scan date).
     async with conn.execute(
-        """
-        SELECT id, filename, filepath, taken_at, width, height, is_favorite, mime_type
-        FROM photos
-        WHERE trashed_at IS NULL AND is_encrypted = 0
-          AND (mime_type IS NULL OR mime_type NOT LIKE 'video/%')
-        ORDER BY taken_at DESC, id DESC;
+        f"""
+        SELECT p.id, p.filename, p.filepath, p.taken_at, p.width, p.height, p.is_favorite, p.mime_type,
+               (p.ai_kind IS NULL AND NOT EXISTS (SELECT 1 FROM restore_jobs rj WHERE rj.photo_id = p.id AND rj.status = 'done')) AS dated
+        FROM photos p
+        WHERE {collage_photo('p')}
+        ORDER BY p.taken_at DESC, p.id DESC;
         """
     ) as cursor:
         photos = [dict(r) for r in await cursor.fetchall()]
@@ -288,28 +359,27 @@ async def generate_intelligent_collages(conn: aiosqlite.Connection) -> List[Dict
             caption = (r["caption"] or "").lower()
             saved_collages_map[caption] = r["id"]
 
-    # 3. Fetch Person associations
-    person_photos: Dict[int, List[int]] = {}
+    # 3. Each named person's faces on those photos, with how big the photo's biggest face is.
+    person_faces: Dict[int, List[Dict[str, Any]]] = {}
     person_meta: Dict[int, Dict[str, Any]] = {}
     async with conn.execute(
-        """
-        SELECT p.id as person_id, p.name, p.is_close_one, f.photo_id
-        FROM persons p
-        JOIN faces f ON p.id = f.person_id
-        JOIN photos ph ON f.photo_id = ph.id
-        WHERE p.name IS NOT NULL AND p.name != ''
-          AND ph.trashed_at IS NULL AND ph.is_encrypted = 0
-          AND (ph.mime_type IS NULL OR ph.mime_type NOT LIKE 'video/%')
-        ORDER BY p.is_close_one DESC, p.id ASC;
+        f"""
+        SELECT pe.id AS person_id, pe.name, pe.is_close_one, f.photo_id,
+               f.box_w * f.box_h AS area, COALESCE(f.quality_score, 1.0) AS quality,
+               (SELECT MAX(o.box_w * o.box_h) FROM faces o WHERE o.photo_id = f.photo_id) AS biggest
+        FROM persons pe
+        JOIN faces f ON pe.id = f.person_id
+        JOIN photos p ON f.photo_id = p.id
+        WHERE pe.name IS NOT NULL AND pe.name != '' AND {collage_photo('p')}
+        ORDER BY pe.is_close_one DESC, pe.id ASC;
         """
     ) as cursor:
         for r in await cursor.fetchall():
             pid = r["person_id"]
-            if pid not in person_photos:
-                person_photos[pid] = []
-                person_meta[pid] = {"name": r["name"], "is_close_one": bool(r["is_close_one"])}
-            if r["photo_id"] not in person_photos[pid]:
-                person_photos[pid].append(r["photo_id"])
+            person_meta.setdefault(pid, {"name": r["name"], "is_close_one": bool(r["is_close_one"])})
+            person_faces.setdefault(pid, []).append(
+                {"photo_id": r["photo_id"], "area": float(r["area"] or 0), "quality": float(r["quality"]), "biggest": float(r["biggest"] or 0)}
+            )
 
     suggestions: List[Dict[str, Any]] = []
     seen_photo_sets = set()
@@ -364,20 +434,16 @@ async def generate_intelligent_collages(conn: aiosqlite.Connection) -> List[Dict
             "saved_photo_id": saved_id,
         })
 
-    # Strategy A: Close Ones & People Collages
-    for pid, pids in person_photos.items():
-        if len(pids) >= 2:
+    # Strategy A: "Moments with {name}": only photos where the person is clearly in it (T53).
+    for pid, faces in person_faces.items():
+        cand = pick_person_photos(faces, photo_map)
+        if len(cand) >= 2:
             name = person_meta[pid]["name"]
-            sorted_pids = sorted(
-                pids,
-                key=lambda x: (not photo_map.get(x, {}).get("is_favorite", 0), -(photo_map.get(x, {}).get("id") or 0)),
-            )
-            cand = sorted_pids[:3] if len(sorted_pids) >= 3 else sorted_pids[:2]
             cid = f"person_{pid}_{hashlib.sha256(str(cand).encode()).hexdigest()[:6]}"
             add_suggestion(
                 cluster_id=cid,
                 title=f"Moments with {name}",
-                subtitle=f"{len(cand)} cherished moments",
+                subtitle=f"{len(cand)} moments",
                 cluster_type="person",
                 candidate_ids=cand,
             )
@@ -386,7 +452,7 @@ async def generate_intelligent_collages(conn: aiosqlite.Connection) -> List[Dict
     date_groups: Dict[str, List[int]] = {}
     for p in photos:
         ta = p.get("taken_at")
-        if ta:
+        if ta and p.get("dated"):
             date_key = ta[:10]  # YYYY-MM-DD
             date_groups.setdefault(date_key, []).append(p["id"])
 

@@ -266,7 +266,7 @@ async def test_ephemeral_stories_save_delete_and_lifecycle():
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         # Create a test photo
         conn = await get_db_connection()
-        photo_id = None
+        photo_id = second_photo_id = None
         try:
             cur = await conn.execute(
                 """
@@ -275,6 +275,14 @@ async def test_ephemeral_stories_save_delete_and_lifecycle():
                 """
             )
             photo_id = cur.lastrowid
+            # Every story has at least 2 photos (T55: one with fewer left isn't listed).
+            cur = await conn.execute(
+                """
+                INSERT INTO photos (filepath, filename, file_size, taken_at, is_favorite, is_encrypted)
+                VALUES ('/dummy/ephemeral2.jpg', 'ephemeral2.jpg', 2048, '2025-01-01 11:00:00', 0, 0);
+                """
+            )
+            second_photo_id = cur.lastrowid
 
             now_iso = datetime.now(timezone.utc).isoformat()
             cur = await conn.execute(
@@ -285,13 +293,14 @@ async def test_ephemeral_stories_save_delete_and_lifecycle():
                 (now_iso,),
             )
             story_id = cur.lastrowid
-            await conn.execute(
-                """
-                INSERT INTO story_items (story_id, photo_id, sort_order, transition_type, focal_x, focal_y)
-                VALUES (?, ?, 0, 'fade', 0.5, 0.5);
-                """,
-                (story_id, photo_id),
-            )
+            for order, pid in enumerate((photo_id, second_photo_id)):
+                await conn.execute(
+                    """
+                    INSERT INTO story_items (story_id, photo_id, sort_order, transition_type, focal_x, focal_y)
+                    VALUES (?, ?, ?, 'fade', 0.5, 0.5);
+                    """,
+                    (story_id, pid, order),
+                )
             await conn.commit()
         finally:
             await conn.close()
@@ -331,8 +340,9 @@ async def test_ephemeral_stories_save_delete_and_lifecycle():
             # Clean up photo
             conn = await get_db_connection()
             try:
-                if photo_id:
-                    await conn.execute("DELETE FROM photos WHERE id = ?;", (photo_id,))
+                for pid in (photo_id, second_photo_id):
+                    if pid:
+                        await conn.execute("DELETE FROM photos WHERE id = ?;", (pid,))
                 await conn.commit()
             finally:
                 await conn.close()

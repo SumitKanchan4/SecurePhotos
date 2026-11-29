@@ -119,6 +119,22 @@ describe("StoriesView", () => {
     expect(await screen.findByText("Goa sunsets")).toBeInTheDocument();
   });
 
+  it("reloads stories and collage ideas when a photo is deleted (T55)", async () => {
+    let ideas = [IDEA];
+    let forYou = [GOA, ASHA];
+    mockEngine({ ...routes, "GET /api/stories?ephemeral_only=true": () => forYou, "GET /api/creatives/suggestions": () => ({ suggestions: ideas }) });
+    render(<StoriesView onPlayStory={vi.fn()} onNavigate={vi.fn()} />);
+    expect(await screen.findByText("Goa sunsets")).toBeInTheDocument();
+    // The engine leaves the deleted photo out: the idea and a story it emptied are gone.
+    ideas = [];
+    forYou = [ASHA];
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("photos-changed", { detail: { action: "deleted", photoId: 11 } }));
+    });
+    expect(screen.queryByText("Goa sunsets")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Newest story: Through the years: Asha" })).toBeInTheDocument();
+  });
+
   it("saving moves a story to Saved, unsaving moves it back, hiding removes it", async () => {
     mockEngine(routes);
     const changed = vi.fn();
