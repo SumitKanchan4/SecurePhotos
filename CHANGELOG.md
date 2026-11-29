@@ -24,6 +24,7 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ### Collages
 - **See a collage before you save it.** Collage ideas in Stories have a Preview button (or click the collage), and Create Collage has one too: the collage opens full screen exactly as it will be saved, with Save right there. Click it to see it at its real size. Nothing is added to your library until you save.
+- **Collage ideas fit their cards.** The cards next to the big collage idea were stretched to its height, so their photos looked small at the top of a mostly empty card. Now the big one is exactly two rows of the small ones.
 
 ### Zoom like Windows Photos
 - Zooming uses the whole viewer, not just the photo's frame. The mouse wheel and double-click zoom towards the mouse, dragging stops at the photo's edges, and the percentage is of the photo's real pixels (100% = actual size).
