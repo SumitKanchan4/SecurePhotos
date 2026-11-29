@@ -94,3 +94,18 @@ async def test_the_api_refuses_vault_photos_and_unknown_sizes(library):
         assert (await client.post("/api/photo-size/999999999", json={"size": "4k"})).status_code == 404
         res = await client.get("/api/photo-size/optimize")
         assert res.status_code == 200 and res.json()["count"] == 1
+
+
+async def test_pressing_optimize_says_at_once_that_it_runs(library):
+    """Owner, 2026-11-29: nothing showed while optimizing (the reply came before it started)."""
+    from engine.api import photo_sizes
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/photo-size/optimize")
+        assert res.status_code == 202 and res.json()["running"] is True
+        progress = (await client.get("/api/photo-size/progress")).json()
+        assert progress["running"] is True
+        await photo_sizes._running["task"]
+        progress = (await client.get("/api/photo-size/progress")).json()
+    assert progress["running"] is False and progress["done"] == progress["total"] == 1
+    assert progress["photo_id"] is None

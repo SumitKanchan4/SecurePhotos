@@ -31,7 +31,7 @@ CHOICES = ("auto", "2k", "4k", "8k")
 SLACK_PX = 2
 
 # Optimize photos: shown on the Dashboard while it runs.
-state: Dict[str, Any] = {"running": False, "done": 0, "total": 0, "freed_bytes": 0}
+state: Dict[str, Any] = {"running": False, "done": 0, "total": 0, "freed_bytes": 0, "photo_id": None}
 _lock = asyncio.Lock()
 
 _CANDIDATES = f"""
@@ -167,13 +167,17 @@ async def run_optimize() -> int:
     if _lock.locked():
         return 0
     async with _lock:
-        async with db_connection() as conn:
-            async with conn.execute(f"SELECT id, file_size {_CANDIDATES} ORDER BY id;") as cur:
-                todo = await cur.fetchall()
-        state.update(running=True, done=0, total=len(todo), freed_bytes=0)
+        # Running from the first moment (before any wait), so the reply to "Optimize" already says
+        # so and the Dashboard and Activity follow it (owner, 2026-11-29: nothing showed).
+        state.update(running=True, done=0, total=0, freed_bytes=0, photo_id=None)
         changed = 0
         try:
+            async with db_connection() as conn:
+                async with conn.execute(f"SELECT id, file_size {_CANDIDATES} ORDER BY id;") as cur:
+                    todo = await cur.fetchall()
+            state["total"] = len(todo)
             for photo_id, before in todo:
+                state["photo_id"] = int(photo_id)
                 try:
                     result = await resize_photo(int(photo_id), "auto", remember=False)
                 except Exception as err:  # One photo must not stop the rest.
@@ -184,7 +188,7 @@ async def run_optimize() -> int:
                         state["freed_bytes"] += max(0, int(before or 0) - int(result["file_size"]))
                 state["done"] += 1
         finally:
-            state["running"] = False
+            state.update(running=False, photo_id=None)
         if changed:
             logger.info("Optimize photos: %d photo(s) back to their own size, %d bytes freed.", changed, state["freed_bytes"])
         return changed

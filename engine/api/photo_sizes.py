@@ -26,6 +26,12 @@ async def optimize_status() -> Dict[str, Any]:
     return await photo_size.optimize_summary()
 
 
+@router.get("/progress")
+async def optimize_progress() -> Dict[str, Any]:
+    """Optimize photos while it runs (cheap: no database), for Activity's once-a-second poll."""
+    return dict(photo_size.state)
+
+
 @router.post("/optimize", status_code=status.HTTP_202_ACCEPTED)
 async def start_optimize() -> Dict[str, Any]:
     """Starts Optimize photos in the background (once; a second press while it runs does nothing)."""
