@@ -4,6 +4,8 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+## [1.1.0] - 2026-11-29
+
 ### Clearer photos that take less space
 - **Photo size Auto keeps each photo at its own size.** Before, Auto enlarged small photos to 4K and the rest to 8K: the files grew several times bigger without any real detail. Now photos keep their own size, and photos with heavy compression, like those sent over WhatsApp, are cleaned of the blur and blocks it leaves. 2K, 4K and 8K still bring every photo to that size, and Settings says what each choice does.
 - **One photo's size can be changed in its details:** Own size, 2K, 4K or 8K. Reducing a photo below its own size asks first.
