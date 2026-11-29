@@ -140,6 +140,7 @@ def render_enhanced_avif(
     target_long_edge: int = AUTO,
     ai_enlarge: bool = False,
     exact_size: Optional[Tuple[int, int]] = None,
+    own_size: Optional[Tuple[int, int]] = None,
 ) -> Tuple[bytes, int, int]:
     """Enhances an image entirely in memory and returns it encoded as AVIF.
 
@@ -158,7 +159,10 @@ def render_enhanced_avif(
             graphics card runs the model.
         exact_size: (width, height) to bring the upright photo to, instead of all the above: a
             photo enlarged by an older version, back to its own size (T40). Lanczos only; it was
-            sharpened when it was enlarged.
+            sharpened when it was enlarged. When it comes down from an enlarged copy and JPEG
+            blocks show, they are cleaned and the Auto sharpen is applied (T45).
+        own_size: (width, height) the photo was imported at: an enlarged non-JPEG copy is brought
+            back to it and cleaned of JPEG blocks before ``target_long_edge`` is applied (T45).
 
     Returns:
         (AVIF bytes, width, height).
@@ -173,8 +177,9 @@ def render_enhanced_avif(
         xmp = im.info.get("xmp")
         is_jpeg = im.format == "JPEG"
         stored: Image.Image = im
-        # T40 Auto: the compression damage is removed where the JPEG's 8x8 grid is, before turning.
-        if exact_size is None and target_long_edge == AUTO and natural_photo.needs_cleaning(im):
+        # T40: the compression damage is removed where the JPEG's 8x8 grid is, before turning; T45:
+        # before enlarging to 2K/4K/8K too, which would otherwise magnify the blocks.
+        if exact_size is None and natural_photo.needs_cleaning(im):
             stored = natural_photo.clean_compression(im)
             if im.info.get("exif"):
                 stored.info["exif"] = im.info["exif"]  # So it is still turned upright.
@@ -185,9 +190,23 @@ def render_enhanced_avif(
     if EXIF_ORIENTATION_TAG in exif:
         exif[EXIF_ORIENTATION_TAG] = 1
 
+    # T45: a copy an older version enlarged (its JPEG is gone) first goes back to its own size,
+    # where the enlarged JPEG blocks line up on the 8x8 grid again and can be cleaned.
+    back_to = exact_size if exact_size is not None else own_size
+    cleaned_back = False
+    if back_to is not None and not is_jpeg:
+        size = (max(1, int(back_to[0])), max(1, int(back_to[1])))
+        if max(upright.size) > max(size) + 2:
+            upright = upright.resize(size, Image.Resampling.LANCZOS)
+            blind = natural_photo.clean_blocks_blind(upright)
+            cleaned_back = blind is not upright
+            upright = blind
+
     if exact_size is not None:
         size = (max(1, int(exact_size[0])), max(1, int(exact_size[1])))
         enhanced = upright.resize(size, Image.Resampling.LANCZOS) if upright.size != size else upright.copy()
+        if cleaned_back:  # The light sharpen of the Auto look, as on a cleaned import.
+            enhanced = enhanced.filter(natural_photo.SHARPEN)
     elif target_long_edge == AUTO:
         # T40 (owner, 2026-11-29): the photo's own size, never enlarged; a photo (JPEG) gets the
         # light sharpen of the owner's chosen look, a screenshot or drawing (PNG...) stays as it is.

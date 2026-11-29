@@ -3,9 +3,10 @@
 - **One photo:** its details panel offers Own size / 2K / 4K / 8K. The choice is remembered on
   the photo (``size_choice``), so Optimize leaves it alone.
 - **Optimize photos** (Dashboard): photos an older version enlarged beyond their own size (Auto
-  used to make small photos 4K and the rest 8K) go back to the size they were imported at. Their
-  original files were deleted after enlarging, so the clean-up of compression damage can't be
-  done any more; enlarged pixels carry no real detail, so nothing real is lost.
+  used to make small photos 4K and the rest 8K) go back to the size they were imported at.
+  Enlarged pixels carry no real detail, so nothing real is lost. Their JPEGs were deleted after
+  enlarging, but back at their own size the JPEG blocks line up again and are cleaned with
+  standard tables (T45, ``natural_photo.clean_blocks_blind``).
 
 Each change writes a new AVIF under a new name, points the photo's row at it, and only then
 deletes the old file and its viewer preview (as the 8K pass does). The thumbnail stays: it is the
@@ -103,8 +104,10 @@ async def resize_photo(photo_id: int, choice: str, remember: bool = True) -> Dic
     quality = enhancement_service.slider_to_avif_quality(settings_now.get("quality_crf", enhancement_service.DEFAULT_QUALITY_SLIDER))
     exact: Optional[Tuple[int, int]] = None
     long_edge = enhancement_service.PHOTO_SIZES.get(choice, enhancement_service.AUTO)
+    own = (int(row[4] or 0), int(row[5] or 0))
+    # T45: an enlarged copy goes through its own size first, where its JPEG blocks are cleaned.
+    own_size: Optional[Tuple[int, int]] = own if own[0] > 0 and own[1] > 0 else None
     if choice == "auto":
-        own = (int(row[4] or 0), int(row[5] or 0))
         if own[0] > 0 and own[1] > 0 and abs(max(int(row[2] or 0), int(row[3] or 0)) - max(own)) > SLACK_PX:
             # Back to the size it was imported at (after a reduction too; the detail removed by
             # reducing doesn't come back, which the app says before reducing).
@@ -116,7 +119,7 @@ async def resize_photo(photo_id: int, choice: str, remember: bool = True) -> Dic
     async with cpu_budget.heavy(cpu_budget.USER if remember else cpu_budget.ENHANCE, f"size:{photo_id}"):
         data, width, height = await asyncio.to_thread(
             enhancement_service.render_enhanced_avif, source, quality, long_edge,
-            bool(settings_now.get("photo_enlarge_ai", False)), exact,
+            bool(settings_now.get("photo_enlarge_ai", False)), exact, own_size,
         )
         dest = unique_path(source.with_suffix(".avif"))
         await asyncio.to_thread(_write, dest, data)

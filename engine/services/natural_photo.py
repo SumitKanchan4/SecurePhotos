@@ -77,6 +77,59 @@ def _reapply(channel: np.ndarray, table: np.ndarray) -> np.ndarray:
     return total[8:8 + h, 8:8 + w] / 64.0
 
 
+def _scaled_tables(quality: int) -> tuple:
+    """The JPEG standard's luminance and chrominance tables at ``quality`` (libjpeg scaling)."""
+    s = 5000 / quality if quality < 50 else 200 - 2 * quality
+    luma = np.clip(np.floor((_STD_LUMA * s + 50) / 100), 1, 255)
+    chroma = np.clip(np.floor((_STD_CHROMA * s + 50) / 100), 1, 255)
+    return luma.reshape(8, 8).astype(np.float32), chroma.reshape(8, 8).astype(np.float32)
+
+
+_STD_CHROMA = np.array(
+    [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
+     47, 66, 99, 99, 99, 99, 99, 99] + [99] * 32, np.float64,
+)
+
+# T45 (owner, 2026-11-29: "image is pixelating at 100%"): photos an older version enlarged were
+# saved without their JPEG, so its tables are gone. Brought back to their own size, the 8x8 blocks
+# line up again and are cleaned with the standard tables at this quality. Measured on simulated
+# WhatsApp photos (JPEG 60/75/85, enlarged to 2K, AVIF): blocks gone in every case and closer to the
+# clean photo than before, also when the JPEG was quality 85.
+BLIND_QUALITY = 65
+# Block edges at least this much stronger than the rest of the photo: a JPEG grid shows.
+BLOCKY_RATIO = 1.04
+
+
+def blockiness(img: Image.Image) -> float:
+    """How much stronger the steps on the strongest 8-pixel grid line are than elsewhere (1.0: no grid)."""
+    grey = np.asarray(img.convert("L"), np.float32)
+    ratios = []
+    # Small steps only (block edges are faint; real edges are not), and medians across lines, so
+    # one strong edge in the picture can't look like a grid.
+    for steps in (np.minimum(np.abs(np.diff(grey, axis=1)), 8).mean(0), np.minimum(np.abs(np.diff(grey, axis=0)), 8).mean(1)):
+        if steps.size < 16 or float(np.median(steps)) <= 0:
+            return 1.0
+        ratios.append(max(float(np.median(steps[i::8])) for i in range(8)) / float(np.median(steps)))
+    return sum(ratios) / len(ratios)
+
+
+def clean_blocks_blind(img: Image.Image) -> Image.Image:
+    """An image (at the JPEG's own size) with JPEG blocks removed when they show, tables unknown.
+    Returns ``img`` itself when no grid shows."""
+    if img.mode not in ("RGB", "L") or blockiness(img) < BLOCKY_RATIO:
+        return img
+    luma, _ = _scaled_tables(BLIND_QUALITY)
+    if img.mode == "L":
+        return Image.fromarray(np.clip(_reapply(np.asarray(img, np.float32), luma), 0, 255).round().astype(np.uint8), "L")
+    # Brightness only: that is where the blocks show. The colour was stored at half size and has
+    # been resized twice since; cleaning it again only blurred it (measured). The brightness change
+    # is added to R, G and B alike, which leaves the colour exactly as it was (no lossy round trip).
+    rgb = np.asarray(img, np.float32)
+    bright = rgb @ np.array([0.299, 0.587, 0.114], np.float32)
+    change = _reapply(bright, luma) - bright
+    return Image.fromarray(np.clip(rgb + change[..., None], 0, 255).round().astype(np.uint8), "RGB")
+
+
 def _colour_scale(im: Image.Image) -> int:
     """How much smaller the colour was stored than the brightness (2 for 4:2:0, 1 for 4:4:4)."""
     layers = getattr(im, "layer", None) or []
@@ -97,7 +150,10 @@ def clean_compression(im: Image.Image) -> Image.Image:
         grey = _reapply(np.asarray(im, np.float32), luma)
         return Image.fromarray(np.clip(grey, 0, 255).round().astype(np.uint8), "L")
     chroma = np.array(list(tables.get(1, tables[0])), np.float32).reshape(8, 8)
-    scale = _colour_scale(im)
+    return _clean_ycc(im, luma, chroma, _colour_scale(im))
+
+
+def _clean_ycc(im: Image.Image, luma: np.ndarray, chroma: np.ndarray, scale: int) -> Image.Image:
     ycc = np.asarray(im.convert("YCbCr"), np.float32)
     channels = [_reapply(ycc[..., 0], luma)]
     # The colour was compressed at its stored size: clean it there, then bring it back up.

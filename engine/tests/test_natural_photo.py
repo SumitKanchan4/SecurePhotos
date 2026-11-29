@@ -85,3 +85,64 @@ def test_auto_cleans_in_the_stored_orientation_and_turns_the_photo_upright():
     with Image.open(io.BytesIO(data)) as out:
         r, g, b = out.convert("RGB").getpixel((w - 15, 15))  # Top-right once upright.
     assert r > 180 and g < 90 and b < 90
+
+
+def _enlarged_copy(scene: np.ndarray, jpeg_quality: int, scale: int = 2) -> bytes:
+    """What an older version stored: the JPEG enlarged with sharpening, saved as AVIF (no JPEG)."""
+    from engine.services.super_resolution_service import enhance_pixels
+
+    jpeg = _jpeg(scene, jpeg_quality).convert("RGB")
+    big = enhance_pixels(jpeg, max(jpeg.size) * scale)
+    buf = io.BytesIO()
+    big.save(buf, "AVIF", quality=80)
+    return buf.getvalue()
+
+
+def test_2k_4k_8k_clean_the_jpeg_before_enlarging():
+    """T45: enlarging a WhatsApp JPEG must not magnify its blocks."""
+    scene = _scene(640, 480)
+    buf = io.BytesIO()
+    Image.fromarray(scene).save(buf, "JPEG", quality=60)
+    data, w, h = render_enhanced_avif(buf.getvalue(), 85, 1280)
+    assert (w, h) == (1280, 960)
+    with Image.open(io.BytesIO(data)) as out:
+        own = np.asarray(out.convert("RGB").resize((640, 480), Image.Resampling.LANCZOS))
+    assert _blockiness(own) < _blockiness(np.asarray(_jpeg(scene, 60).convert("RGB")))
+
+
+def test_blind_clean_finds_and_removes_blocks_of_an_enlarged_copy():
+    """T45: the JPEG is gone; back at its own size the blocks line up and are cleaned."""
+    scene = _scene(640, 480, grain=1.0)
+    with Image.open(io.BytesIO(_enlarged_copy(scene, 50))) as im:
+        own = im.convert("RGB").resize((640, 480), Image.Resampling.LANCZOS)
+    assert natural_photo.blockiness(own) >= natural_photo.BLOCKY_RATIO
+    cleaned = natural_photo.clean_blocks_blind(own)
+    assert natural_photo.blockiness(cleaned) < natural_photo.blockiness(own)
+
+    def error(a):
+        return np.abs(np.asarray(a, np.float64) - scene.astype(np.float64)).mean()
+
+    assert error(cleaned) <= error(own)
+
+
+def test_blind_clean_leaves_a_photo_without_blocks_alone():
+    clean = Image.fromarray(_scene(640, 480))
+    assert natural_photo.blockiness(clean) < natural_photo.BLOCKY_RATIO
+    assert natural_photo.clean_blocks_blind(clean) is clean
+
+
+def test_back_to_own_size_and_2k_from_an_enlarged_copy_are_cleaned():
+    scene = _scene(640, 480, grain=1.0)
+    data = _enlarged_copy(scene, 50)
+    own_data, w, h = render_enhanced_avif(data, 85, AUTO, exact_size=(640, 480))
+    assert (w, h) == (640, 480)
+    with Image.open(io.BytesIO(data)) as im:
+        plain = im.convert("RGB").resize((640, 480), Image.Resampling.LANCZOS)
+    with Image.open(io.BytesIO(own_data)) as out:
+        assert natural_photo.blockiness(out.convert("RGB")) < natural_photo.blockiness(plain)
+
+    big_data, w, h = render_enhanced_avif(data, 85, 1280, own_size=(640, 480))
+    assert (w, h) == (1280, 960)
+    with Image.open(io.BytesIO(big_data)) as out:
+        again = out.convert("RGB").resize((640, 480), Image.Resampling.LANCZOS)
+    assert natural_photo.blockiness(again) < natural_photo.blockiness(plain)
