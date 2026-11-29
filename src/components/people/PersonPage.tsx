@@ -2,11 +2,12 @@
  * One person's page (R10, approved Person page board): big face and name (click to rename),
  * relationship and Close one right under it, their photos in the month timeline with the
  * scrubber, and rare actions behind "…". Wrong photos are taken off by selecting them and
- * choosing "Not {name}".
+ * choosing "Not {name}", or with Check photos (T50): a note offers the photos that look
+ * different from the rest, checked one batch at a time (people/PersonCheck.tsx).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, Download, FolderPlus, Loader2, MoreHorizontal, Play, Star, X } from "lucide-react";
-import type { PersonItem, PhotoItem, TimelinePhoto } from "../../types";
+import type { PersonCheck, PersonItem, PhotoItem, TimelinePhoto } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import { apiFetch, getApiUrl } from "../../services/api";
 import { fromPhotoItem, sortNewestFirst } from "../../utils/photoTimeline";
@@ -16,8 +17,8 @@ import { AddToAlbumModal } from "../AddToAlbumModal";
 import { AlbumSlideshowModal } from "../AlbumSlideshowModal";
 import { storySpan } from "../stories/storiesFormat";
 import { Face } from "./PeopleOverview";
-
-export const RELATIONSHIPS = ["Family", "Friends", "Relatives", "Colleagues", "Acquaintances"];
+import { checkNote, PersonCheckView } from "./PersonCheck";
+import { RELATIONSHIPS } from "./peopleFormat";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -38,9 +39,11 @@ interface PersonPageProps {
   onDeleted: (personId: number) => void;
   onOpenPhotos: (photos: TimelinePhoto[], index: number) => void;
   onToggleFavorite?: (photoId: number) => void;
+  /** Opens a face in its photo (Check photos). */
+  onInspectFace?: (faceId: number) => void;
 }
 
-export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBack, onChanged, onDeleted, onOpenPhotos, onToggleFavorite }) => {
+export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBack, onChanged, onDeleted, onOpenPhotos, onToggleFavorite, onInspectFace }) => {
   const showToast = useAppStore((s) => s.showToast);
   const selectedPhotoIds = useAppStore((s) => s.selectedPhotoIds);
   const clearSelection = useAppStore((s) => s.clearSelection);
@@ -54,6 +57,9 @@ export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBa
   const [addToAlbum, setAddToAlbum] = useState(false);
   const [slideshow, setSlideshow] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Check photos (T50): faces that look different from the rest, and whether it is open.
+  const [check, setCheck] = useState<PersonCheck | null>(null);
+  const [checking, setChecking] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const relationRef = useRef<HTMLDivElement>(null);
 
@@ -67,10 +73,26 @@ export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBa
     }
   }, [person.id]);
 
+  const loadCheck = useCallback(async () => {
+    try {
+      const res = await apiFetch(`/api/people/${person.id}/check`);
+      const data = res.ok ? await res.json() : null;
+      setCheck(data && Array.isArray(data.batches) ? data : null);
+    } catch {
+      setCheck(null); // Optional: the page works without it.
+    }
+  }, [person.id]);
+
   useEffect(() => {
     setPhotos(null);
     load();
   }, [load]);
+
+  useEffect(() => {
+    setCheck(null);
+    setChecking(false);
+    loadCheck();
+  }, [loadCheck]);
 
   // A photo trashed or moved to the vault elsewhere (e.g. from the viewer) leaves this page too.
   useEffect(() => {
@@ -108,6 +130,11 @@ export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [menuOpen, relationOpen, choosingCover, confirmDelete, addToAlbum, slideshow, renaming, clearSelection]);
+
+  const finishCheck = () => {
+    setChecking(false);
+    loadCheck();
+  };
 
   const sorted = useMemo(() => sortNewestFirst(photos ?? []), [photos]);
   const timeline = useMemo(() => sorted.map(fromPhotoItem), [sorted]);
@@ -176,6 +203,7 @@ export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBa
     clearSelection();
     setPhotos((prev) => (prev ?? []).filter((p) => !ids.includes(p.id)));
     onChanged({ ...person, confirmed_count: Math.max(0, (person.confirmed_count ?? 0) - removed) });
+    if (!checking) loadCheck();
     if (removed === ids.length) showToast(`Took ${plural(removed, "photo")} off ${person.name}. They stay in your library.`, "success");
     else showToast(`${plural(ids.length - removed, "photo")} couldn't be changed. Try again.`, "warning");
   };
@@ -356,6 +384,35 @@ export const PersonPage: React.FC<PersonPageProps> = ({ person, takenNames, onBa
             Cancel
           </button>
         </div>
+      )}
+
+      {!checking && !choosingCover && check && check.batches.length > 0 && (
+        <div className="dash-note dash-note-row" role="status">
+          <span>{checkNote(person.name, check.photo_count)}</span>
+          <button
+            type="button"
+            className="dash-btn dash-btn-small"
+            onClick={() => {
+              clearSelection();
+              setChecking(true);
+            }}
+          >
+            Check them
+          </button>
+        </div>
+      )}
+
+      {checking && check && (
+        <PersonCheckView
+          person={person}
+          check={check}
+          onInspectFace={onInspectFace}
+          onDone={finishCheck}
+          onAnswered={(result) => {
+            onChanged({ ...person, confirmed_count: result.photo_count, cover_face_id: result.cover_face_id ?? undefined });
+            if (result.removed > 0) load();
+          }}
+        />
       )}
 
       {photos === null ? (

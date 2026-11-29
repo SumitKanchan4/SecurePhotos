@@ -5,15 +5,25 @@ live scanning workflows, and the 'Name Once, Tag 1,000 Photos' clustering interf
 """
 
 import asyncio
+import json
 from typing import Any, List, Optional
+
+import numpy as np
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from engine.database import get_db_connection
 from engine.config import resolve_media_path
+from engine.services.face_clustering_service import varied_faces
 from engine.services.face_recognition_service import get_face_thumbnails_dir
 from engine.services.people_merge_service import load_merge_inputs, rank_merge_suggestions
+from engine.services.person_check_service import (
+    confirm_faces,
+    load_check,
+    refresh_person,
+    take_faces_off,
+)
 from engine.services.face_scan_worker import (
     dismiss_faces,
     get_scan_status,
@@ -132,6 +142,28 @@ async def list_people() -> List[PersonResponse]:
         await conn.close()
 
 
+def _varied_anchor_faces(rows, count: int = 4) -> List[int]:
+    """One face per photo, the clearest first, then the faces least like those already picked."""
+    picked_rows, photos = [], set()
+    for row in rows:
+        if row["photo_id"] in photos:
+            continue
+        photos.add(row["photo_id"])
+        picked_rows.append(row)
+    vectors = []
+    for row in picked_rows:
+        try:
+            vectors.append(json.loads(row["embedding"]) if isinstance(row["embedding"], str) else list(row["embedding"]))
+        except (TypeError, ValueError):
+            vectors.append([])
+    if not picked_rows or any(len(v) != len(vectors[0]) or not v for v in vectors):
+        return [r["id"] for r in picked_rows[:count]]
+    arr = np.array(vectors, dtype=np.float32)
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return [picked_rows[i]["id"] for i in varied_faces(arr / norms, count)]
+
+
 @router.get("/clusters", response_model=List[UnlabeledClusterResponse], status_code=status.HTTP_200_OK)
 async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
     """Retrieves unsupervised clusters awaiting naming, providing 4 diverse anchor faces for verification."""
@@ -174,21 +206,20 @@ async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
                 medoid_row = await m_cur.fetchone()
                 medoid_face_id = medoid_row["id"] if medoid_row else None
 
-            # Get up to 4 diverse sample faces in cluster, drawn from distinct photos
+            # Up to 4 faces from different photos, as different from each other as possible
+            # (T50): a group that holds two people shows both before it is named.
             async with conn.execute(
                 """
-                SELECT f.id FROM faces f
+                SELECT f.id, f.photo_id, f.embedding FROM faces f
                 JOIN photos p ON p.id = f.photo_id
                 WHERE f.cluster_id = ? AND f.person_id IS NULL AND f.quality_score >= 0.25
                   AND p.trashed_at IS NULL AND NOT EXISTS (SELECT 1 FROM photos v WHERE v.derived_from_id = p.id AND v.trashed_at IS NULL) AND p.is_encrypted = 0
-                GROUP BY f.photo_id
-                ORDER BY f.is_anchor_medoid DESC, f.quality_score DESC
-                LIMIT 4;
+                ORDER BY f.is_anchor_medoid DESC, f.quality_score DESC, f.id;
                 """,
                 (cluster_id,),
             ) as a_cur:
                 anchor_rows = await a_cur.fetchall()
-                anchor_face_ids = [r["id"] for r in anchor_rows]
+            anchor_face_ids = _varied_anchor_faces(anchor_rows)
 
             results.append(
                 UnlabeledClusterResponse(
@@ -523,9 +554,10 @@ async def tag_medoid_cluster(payload: TagClusterRequest) -> dict:
             )
             person_id = cur.lastrowid
 
-        # Associate all faces in this cluster to person
+        # Only the group's unnamed faces get the name (T50, 2026-11-29): a group can also hold
+        # faces already named, and naming it must never rename them.
         await conn.execute(
-            "UPDATE faces SET person_id = ? WHERE cluster_id = ?;",
+            "UPDATE faces SET person_id = ? WHERE cluster_id = ? AND person_id IS NULL;",
             (person_id, payload.cluster_id),
         )
 
@@ -732,56 +764,17 @@ async def delete_person(person_id: int) -> dict:
 
 @router.post("/{person_id}/unlink-photo/{photo_id}", status_code=status.HTTP_200_OK)
 async def unlink_photo_from_person(person_id: int, photo_id: int) -> dict:
-    """Disassociates a photo from a person (e.g. incorrectly tagged or false positive)."""
+    """"Not {name}" for one photo: its faces leave the person; the photo stays in the library.
+
+    Remembered per face (T50), so "Same person?" never offers them back to this person.
+    """
     conn = await get_db_connection()
     try:
-        cur = await conn.execute(
-            "UPDATE faces SET person_id = NULL WHERE photo_id = ? AND person_id = ?;",
-            (photo_id, person_id),
-        )
-        unlinked_faces = cur.rowcount
-
-        # Recount remaining confirmed photos
-        async with conn.execute(
-            """
-            SELECT COUNT(DISTINCT f.photo_id) AS cnt
-            FROM faces f
-            JOIN photos p ON f.photo_id = p.id
-            WHERE f.person_id = ? AND p.trashed_at IS NULL AND NOT EXISTS (SELECT 1 FROM photos v WHERE v.derived_from_id = p.id AND v.trashed_at IS NULL) AND p.is_encrypted = 0;
-            """,
-            (person_id,),
-        ) as c_cur:
-            cnt_row = await c_cur.fetchone()
-            remaining_photos = cnt_row["cnt"] if cnt_row else 0
-
-        # Self-heal cover face if it belonged to the unlinked photo
-        async with conn.execute("SELECT cover_face_id FROM persons WHERE id = ?;", (person_id,)) as p_cur:
-            p_row = await p_cur.fetchone()
-            current_cover = p_row["cover_face_id"] if p_row else None
-
-        new_cover = current_cover
-        if current_cover:
-            async with conn.execute(
-                "SELECT id FROM faces WHERE id = ? AND person_id = ?;", (current_cover, person_id)
-            ) as chk:
-                if not await chk.fetchone():
-                    async with conn.execute(
-                        """
-                        SELECT f.id FROM faces f
-                        JOIN photos p ON f.photo_id = p.id
-                        WHERE f.person_id = ? AND p.trashed_at IS NULL AND NOT EXISTS (SELECT 1 FROM photos v WHERE v.derived_from_id = p.id AND v.trashed_at IS NULL) AND p.is_encrypted = 0
-                        ORDER BY f.is_anchor_medoid DESC, f.quality_score DESC
-                        LIMIT 1;
-                        """,
-                        (person_id,),
-                    ) as n_cur:
-                        n_row = await n_cur.fetchone()
-                        new_cover = n_row["id"] if n_row else None
-
-        await conn.execute(
-            "UPDATE persons SET confirmed_count = ?, cover_face_id = ? WHERE id = ?;",
-            (remaining_photos, new_cover, person_id),
-        )
+        async with conn.execute("SELECT id FROM faces WHERE photo_id = ? AND person_id = ?;", (photo_id, person_id)) as cur:
+            face_ids = [r["id"] for r in await cur.fetchall()]
+        unlinked_faces = await take_faces_off(conn, person_id, face_ids)
+        # Recount and, if the profile face was on this photo, pick another one.
+        remaining_photos, _cover = await refresh_person(conn, person_id)
         await conn.commit()
 
         return {
@@ -791,6 +784,55 @@ async def unlink_photo_from_person(person_id: int, photo_id: int) -> dict:
             "unlinked_faces": unlinked_faces,
             "remaining_photos": remaining_photos,
         }
+    finally:
+        await conn.close()
+
+
+class CheckBatch(BaseModel):
+    """Faces of a person that look like one other person (or, last, faces that are alone)."""
+    face_ids: List[int]
+    photo_count: int
+
+
+class PersonCheckResponse(BaseModel):
+    """Check photos (T50): who the person is, and the batches of faces to check."""
+    reference_face_ids: List[int] = []
+    batches: List[CheckBatch] = []
+    photo_count: int = 0
+
+
+class CheckAnswer(BaseModel):
+    """The owner's answer for some faces: keep them on the person, or take them off."""
+    keep: List[int] = []
+    remove: List[int] = []
+
+
+@router.get("/{person_id}/check", response_model=PersonCheckResponse, status_code=status.HTTP_200_OK)
+async def get_person_check(person_id: int) -> PersonCheckResponse:
+    """Faces named this person that don't look like the rest of their photos, in batches."""
+    conn = await get_db_connection()
+    try:
+        async with conn.execute("SELECT id FROM persons WHERE id = ?;", (person_id,)) as cur:
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="Person not found")
+        return PersonCheckResponse(**await load_check(conn, person_id))
+    finally:
+        await conn.close()
+
+
+@router.post("/{person_id}/check", status_code=status.HTTP_200_OK)
+async def answer_person_check(person_id: int, payload: CheckAnswer) -> dict:
+    """"Yes, {name}" keeps faces (never asked again); "Not {name}" takes them off (remembered)."""
+    conn = await get_db_connection()
+    try:
+        async with conn.execute("SELECT id FROM persons WHERE id = ?;", (person_id,)) as cur:
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="Person not found")
+        kept = await confirm_faces(conn, person_id, payload.keep)
+        removed = await take_faces_off(conn, person_id, payload.remove)
+        photos, cover = await refresh_person(conn, person_id)
+        await conn.commit()
+        return {"status": "checked", "kept": kept, "removed": removed, "photo_count": photos, "cover_face_id": cover}
     finally:
         await conn.close()
 

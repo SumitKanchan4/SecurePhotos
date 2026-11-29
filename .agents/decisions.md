@@ -38,6 +38,7 @@ made is in its commit and pull request.
 ## People
 - No stricter automatic face filter: it also drops real faces. "Not a face" is remembered instead (2026-11-18).
 - Groups are not merged more readily: siblings can look more alike than one person's own faces (2026-11-21).
+- Wrong names already saved are fixed with Check photos on the person's page, one batch at a time; a name is never removed without the owner's answer (owner chose A, 2026-11-29, T50). Groups join only when their faces also match on average, so one look-alike face can't chain two people together (2026-11-29).
 
 ## Vault
 - The Emergency Card (image or its 16 numbers) is the only way back in after a forgotten password; there is no back door (2026-11-11).

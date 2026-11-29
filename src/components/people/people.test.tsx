@@ -191,6 +191,59 @@ describe("PeopleOverview", () => {
     expect(onInspectFace).toHaveBeenCalledWith(400);
   });
 
+  it("shows more of each unnamed group, so a group of two people shows it before naming (T50)", () => {
+    mockEngine({ "GET /api/people/merge-suggestions": [] });
+    const mixed: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 50, face_count: 50, medoid_face_id: 600, anchor_face_ids: [600, 601, 602, 603] };
+    const { onInspectFace } = renderOverview({ clusters: [mixed] });
+    const card = screen.getByLabelText("Name for this face (50 photos)").closest("form")!;
+    const faces = within(card).getAllByRole("button", { name: "See this face in its photo" });
+    expect(faces).toHaveLength(4);
+    fireEvent.click(faces[2]);
+    expect(onInspectFace).toHaveBeenCalledWith(602);
+  });
+
+  it("suggests names Family first, then Friends and the rest, A to Z within each, with faces (T51)", async () => {
+    const people = [
+      person(1, "Zoya", 10, false, "Family"),
+      person(2, "Rahul", 900, true, "Friends"),
+      person(3, "anil", 5, false, "Family"),
+      person(4, "Tara", 40, false, "Colleagues"),
+      person(5, "Bela", 2, false), // No relationship: Friends, as on the person page.
+      person(6, "Om", 1, false, "Sibling"), // An older word: Family.
+    ];
+    const calls = mockEngine({ "GET /api/people/merge-suggestions": [], "POST /api/people/tag-cluster": { photos_tagged: 58 } });
+    renderOverview({ people, clusters: [CLUSTERS[0]] });
+    const input = screen.getByRole("combobox", { name: "Name for this face (58 photos)" });
+    fireEvent.focus(input);
+    const list = screen.getByRole("listbox", { name: "People already named" });
+    const groups = within(list).getAllByRole("group").map((g) => [g.getAttribute("aria-label"), within(g).getAllByRole("option").map((o) => o.textContent)]);
+    expect(groups).toEqual([
+      ["Family", ["anil", "Om", "Zoya"]],
+      ["Friends", ["Bela", "Rahul"]],
+      ["Colleagues", ["Tara"]],
+    ]);
+    expect(within(list).getAllByRole("option")[0].querySelector("img")).not.toBeNull(); // Each name has its face.
+
+    // Typing narrows it: a word starting with the text comes first in its group.
+    fireEvent.change(input, { target: { value: "ra" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Rahul", "Tara"]);
+    // ↓ and Enter pick a name instead of saving the card.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("Rahul");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(screen.getByText("58 photos · adds to Rahul")).toBeInTheDocument();
+    expect(calls.some((c) => c.url.endsWith("/tag-cluster"))).toBe(false);
+
+    // A click picks too; Escape closes the list.
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("option", { name: /Tara/ }));
+    expect(input).toHaveValue("Tara");
+    fireEvent.change(input, { target: { value: "z" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
   it("filters by its own search field and hides naming while searching", async () => {
     mockEngine({ "GET /api/people/merge-suggestions": [SUGGESTION] });
     // Text typed on the Search page never filters this page (no hidden filters, R9c).
@@ -315,6 +368,56 @@ describe("Person page (R10)", () => {
     expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Took 2 photos off Rohan. They stay in your library.", "success");
     expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ confirmed_count: 1 }));
     expect(screen.getByText("1 photo · 2 May 2024")).toBeInTheDocument();
+  });
+
+  it("checks photos that look different, one batch at a time, and remembers each answer (T50)", async () => {
+    let answers: Record<string, number[]>[] = [];
+    const calls = mockEngine({
+      "GET /api/people/2/photos": photosOf,
+      "GET /api/people/2/check": () =>
+        answers.length
+          ? { reference_face_ids: [20], batches: [], photo_count: 0 }
+          : { reference_face_ids: [20, 21], batches: [{ face_ids: [5, 6, 7], photo_count: 3 }, { face_ids: [8], photo_count: 1 }], photo_count: 4 },
+      "POST /api/people/2/check": ({ init }: Call) => {
+        const body = JSON.parse(String(init?.body));
+        answers = [...answers, body];
+        return { kept: body.keep?.length ?? 0, removed: body.remove?.length ?? 0, photo_count: 1, cover_face_id: 20 };
+      },
+    });
+    const onInspectFace = vi.fn();
+    const { onChanged } = renderPage({ onInspectFace });
+    fireEvent.click(await screen.findByRole("button", { name: "Check them" }));
+    expect(screen.queryByText("4 photos look different from Rohan's other photos.")).not.toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "Check Rohan's photos" });
+    expect(within(card).getByText("Are these Rohan?")).toBeInTheDocument();
+    expect(within(card).getByText(/^1 of 2/)).toBeInTheDocument();
+    expect(within(card).getByText("3 photos")).toBeInTheDocument();
+
+    // A face can be seen in its photo, and left out of the answer.
+    fireEvent.click(within(card).getAllByRole("button", { name: "See this face in its photo" })[0]);
+    expect(onInspectFace).toHaveBeenCalledWith(5);
+    fireEvent.click(within(card).getAllByRole("button", { name: "Leave this face out" })[0]);
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Not Rohan" }));
+    });
+    // The face left out is the next question on the same card.
+    expect(within(card).getByText("Is this Rohan?")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Yes, Rohan" }));
+    });
+    expect(within(card).getByText(/^2 of 2/)).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Skip" }));
+    expect(within(card).getByText("All checked")).toBeInTheDocument();
+    expect(within(card).getByText(/Took 2 photos off Rohan/)).toBeInTheDocument();
+    expect(answers).toEqual([{ remove: [6, 7] }, { keep: [5] }]);
+    expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ confirmed_count: 1, cover_face_id: 20 }));
+    expect(calls.filter((c) => c.url.includes("/api/people/2/photos")).length).toBeGreaterThan(1); // Reloaded after removing.
+
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Done" }));
+    });
+    expect(screen.queryByRole("region", { name: "Check Rohan's photos" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check them" })).not.toBeInTheDocument();
   });
 
   it("chooses a profile photo by clicking it, and asks before deleting the person", async () => {

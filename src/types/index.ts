@@ -149,7 +149,18 @@ export interface UnlabeledClusterItem {
   photo_count: number;
   face_count: number;
   medoid_face_id?: number;
+  /** Up to four faces from different photos, as different from each other as possible (T50). */
   anchor_face_ids: number[];
+}
+
+/** /api/people/{id}/check: Check photos on a person's page (T50). */
+export interface PersonCheck {
+  /** Who the person is: their profile face, then their most typical faces. */
+  reference_face_ids: number[];
+  /** Faces that look like one other person, largest first; the last may be faces that are alone. */
+  batches: { face_ids: number[]; photo_count: number }[];
+  /** Photos with a face to check. */
+  photo_count: number;
 }
 
 /** /api/people/merge-suggestions: "Same person?" (redesign R5). */

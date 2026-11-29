@@ -29,24 +29,44 @@ logger = logging.getLogger("securephotos.face_clustering")
 SIMILARITY_THRESHOLD = 0.45
 DISTANCE_THRESHOLD = 1.0 - SIMILARITY_THRESHOLD
 
+# Two groups join only when their faces also match on average (owner report 2026-11-29, T50).
+# With the one-pair rule alone, a dark or blurry face that half-resembled two people chained
+# them into one group: naming a girl's group also named an adult woman, a boy, babies and a man.
+# Measured on the owner's library (600 faces): that 50-face group split into 24 (her),
+# 13 (one woman), 4 (one boy) and a few strays; at 0.30 the boy still joined her. A child
+# photographed from birth split by age (baby, toddler, newborn), which "Same person?" joins
+# back, and the cloth, hair clip and doll that had been named as that child came out alone.
+GROUP_SIMILARITY = 0.35
+
+# Changed whenever the grouping rule changes: the library is regrouped once on the next start
+# (regroup_if_rule_changed). Names are never touched by regrouping.
+GROUPING_RULE = "2026-11-29-average"
+GROUPING_RULE_KEY = "face_grouping_rule"
+
 
 def cluster_embeddings(
     embeddings: np.ndarray,
     distance_threshold: float = DISTANCE_THRESHOLD,
     photo_ids: Optional[List[int]] = None,
+    group_similarity: float = GROUP_SIMILARITY,
 ) -> List[List[int]]:
-    """Groups normalized embeddings into identity clusters (single linkage, strongest first).
+    """Groups normalized embeddings into identity clusters (strongest links first).
 
-    Pairs closer than the threshold are linked in order of similarity. When
-    ``photo_ids`` is given, a link is refused if it would put two faces from the
-    same photo in one cluster: one person can't appear twice in a photo. This
-    stops chains of look-alike background faces in crowd shots from merging
-    different people (found in the H9 rehearsal).
+    Pairs closer than the threshold are linked in order of similarity, but two groups
+    join only if the average similarity between their faces is at least
+    ``group_similarity``. One look-alike face can then no longer chain two different
+    people together. When ``photo_ids`` is given, a link is also refused if it would put
+    two faces from the same photo in one cluster: one person can't appear twice in a
+    photo (found in the H9 rehearsal, with crowd shots).
+
+    The average needs no extra matrix: for L2-normalised vectors, the mean similarity
+    between groups A and B is ``sum(A) . sum(B) / (|A| |B|)``.
 
     Args:
         embeddings: (N, D) array of L2-normalized vectors.
         distance_threshold: Maximum cosine distance (1 - sim) to consider faces the same person.
         photo_ids: Optional photo id of each face (same order as ``embeddings``).
+        group_similarity: Minimum average similarity between two groups for them to join.
 
     Returns:
         List of cluster index lists, each sorted, ordered by first member:
@@ -66,6 +86,8 @@ def cluster_embeddings(
 
     parent = list(range(n))
     photos_in = [{photo_ids[i]} if photo_ids is not None else set() for i in range(n)]
+    sums = np.asarray(embeddings, dtype=np.float64).copy()
+    sizes = [1] * n
 
     def find(x: int) -> int:
         while parent[x] != x:
@@ -77,13 +99,42 @@ def cluster_embeddings(
         ri, rj = find(int(ii[k])), find(int(jj[k]))
         if ri == rj or (photos_in[ri] & photos_in[rj]):
             continue
+        if float(sums[ri] @ sums[rj]) / (sizes[ri] * sizes[rj]) < group_similarity:
+            continue
         parent[rj] = ri
         photos_in[ri] |= photos_in[rj]
+        sums[ri] += sums[rj]
+        sizes[ri] += sizes[rj]
 
     groups: Dict[int, List[int]] = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(i)
     return sorted(groups.values(), key=lambda g: g[0])
+
+
+def varied_faces(embeddings: np.ndarray, count: int, first: int = 0) -> List[int]:
+    """Indices of up to ``count`` faces that differ most from each other, starting with ``first``.
+
+    Each next face is the one least like every face already picked, so the faces shown for
+    a group cover all of it: a group that mixes two people shows both before it is named.
+
+    Args:
+        embeddings: (N, D) array of L2-normalized vectors.
+        count: How many faces to pick at most.
+        first: Index of the face to start with (the group's most typical, clearest face).
+    """
+    n = len(embeddings)
+    if n == 0 or count <= 0:
+        return []
+    picked = [first]
+    closest = embeddings @ embeddings[first]  # Similarity of each face to its closest picked face.
+    while len(picked) < min(count, n):
+        candidates = closest.copy()
+        candidates[picked] = np.inf
+        nxt = int(np.argmin(candidates))
+        picked.append(nxt)
+        closest = np.maximum(closest, embeddings @ embeddings[nxt])
+    return picked
 
 
 def select_cluster_medoid(
@@ -206,3 +257,30 @@ async def recluster_all_faces() -> Dict[str, Any]:
         }
     finally:
         await conn.close()
+
+
+async def regroup_if_rule_changed() -> bool:
+    """Regroups every face once after the grouping rule changed (see :data:`GROUPING_RULE`).
+
+    Only the groups change: "Who is this?" cards and "Same person?" suggestions follow the
+    new groups, and every name stays as the owner gave it. Returns True when it regrouped.
+    """
+    conn = await get_db_connection()
+    try:
+        async with conn.execute("SELECT value FROM app_settings WHERE key = ?;", (GROUPING_RULE_KEY,)) as cur:
+            row = await cur.fetchone()
+    finally:
+        await conn.close()
+    if row and row["value"] == GROUPING_RULE:
+        return False
+    await recluster_all_faces()
+    conn = await get_db_connection()
+    try:
+        await conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);", (GROUPING_RULE_KEY, GROUPING_RULE)
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    logger.info("Regrouped faces with the grouping rule %s.", GROUPING_RULE)
+    return True

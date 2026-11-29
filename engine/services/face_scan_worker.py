@@ -157,6 +157,10 @@ async def save_scanned_faces(conn, photo_id: int, faces: list, thumbnails_dir: P
         if person_id is not None and best is not None:
             # The person's chosen profile face follows it to its replacement (2026-11-19).
             await conn.execute("UPDATE persons SET cover_face_id = ? WHERE cover_face_id = ?;", (cursor.lastrowid, best["id"]))
+            # So does "Yes, this is them" from Check photos (T50), so it isn't asked again.
+            await conn.execute(
+                "UPDATE OR IGNORE person_face_confirmations SET face_id = ? WHERE face_id = ?;", (cursor.lastrowid, best["id"])
+            )
         inserted += 1
 
     for r in named:
