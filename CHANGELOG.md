@@ -19,6 +19,10 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **"Moments with {name}" collages show the person clearly:** up to 4 photos where their face is big and sharp, from different days, without near-copies.
 - **Stories and collages leave out photos where someone you haven't named, or won't name, is one of the main people.**
 
+### Photos
+- **Turn a photo.** Turn a sideways photo in the viewer with the turn button or Ctrl+R (Ctrl+Shift+R turns it left; both are also in the "…" menu), or several at once from the selection bar. The turn is remembered everywhere: the grid, albums, stories, collages, downloads and the vault. The file itself isn't changed, and the photo's faces are found again so people show up in it.
+- **Covers and collages keep heads in.** Album and story covers, collage ideas, collages and story videos now crop around the faces in a photo instead of its middle, so tall photos no longer lose the top of someone's head. Collage ideas also show each photo's whole tile instead of only its top.
+
 ## [1.1.0] - 2026-11-29
 
 ### Clearer photos that take less space

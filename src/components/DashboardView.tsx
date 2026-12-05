@@ -19,6 +19,8 @@ import { VideoOptimizerView } from "./VideoOptimizerView";
 import { greeting, justAddedLine, librarySentence, oldOriginalsNote, savedPill, spaceCard, storageLine, worthDoing } from "./dashboard/dashFormat";
 import type { Highlights, OldOriginalsCleanup, OptimizeSummary, SpaceSummary, WorthJob } from "./dashboard/dashFormat";
 import { BroughtBackTile, OnThisDayTile, OptimizePhotosCard, PeopleTile, WorthDoing, YearTile } from "./dashboard/DashTiles";
+import { usePhotoFocus } from "../hooks/usePhotoFocus";
+import { focusStyle } from "../utils/photoFocus";
 
 export type DashboardPage = "overview" | "duplicates" | "videos" | "keep";
 
@@ -71,6 +73,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [failed, setFailed] = useState(false);
   const [cleanup, setCleanup] = useState<OldOriginalsCleanup | null>(null);
   const [ribbon, setRibbon] = useState<number[]>([]);
+  const focusPoints = usePhotoFocus(); // T59: the ribbon crops around faces.
   const [showSaved, setShowSaved] = useState(false);
 
   const load = useCallback(async () => {
@@ -230,7 +233,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {ribbon.length > 0 && (
             <div className="dash-ribbon" aria-hidden="true">
               {ribbon.map((id) => (
-                <img key={id} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} />
+                <img key={id} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} style={focusStyle(focusPoints, id)} />
               ))}
             </div>
           )}

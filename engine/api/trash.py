@@ -151,6 +151,7 @@ async def purge_photos(conn, photo_ids: List[int]) -> int:
     Returns:
         Number of photo rows deleted.
     """
+    from engine.services import display_preview, photo_turn
     from engine.services.media_paths import resolve_stored_path
 
     if not photo_ids:
@@ -169,6 +170,11 @@ async def purge_photos(conn, photo_ids: List[int]) -> int:
             found = resolve_stored_path(r[key])
             if found is not None:
                 files.append(found)
+                # T58: a turned photo's full-size copy and the thumbnails of its other turns.
+                if key == "thumbnail_path":
+                    files += [v for v in photo_turn.thumbnail_variants(found) if v != found]
+                elif key == "preview_path":
+                    files.append(display_preview.full_path_for(found))
     faces_dir = get_face_thumbnails_dir()
     files += [faces_dir / f"{face_id}.webp" for face_id in face_ids]
 

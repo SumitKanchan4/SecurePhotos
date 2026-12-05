@@ -75,11 +75,12 @@ describe("Old photos in the viewer", () => {
     expect(screen.queryByRole("menuitem", { name: /Add colour/ })).not.toBeInTheDocument();
   });
 
-  it("has no More button for a photo nothing fits (or a video)", async () => {
+  it("offers only the turns in More for a photo nothing fits (T58)", async () => {
     const calls = mockEngine({ "/api/restore/photos/": () => ({ options: { colour: false, fade: false }, members: [], job: null }) });
     renderViewer();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/restore/photos/1/state")).toBe(true));
-    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getAllByRole("menuitem").map((b) => b.querySelector("strong")?.textContent)).toEqual(["Turn left", "Turn right"]);
   });
 
   it("queues the job, shows progress, then the before/after and the panel", async () => {

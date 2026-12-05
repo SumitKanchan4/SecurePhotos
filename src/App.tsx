@@ -13,6 +13,8 @@ import {
   Search,
   Sparkles,
   Copy,
+  RotateCcw,
+  RotateCw,
 } from "lucide-react";
 import { SearchPage } from "./components/search/SearchPage";
 import { useBackgroundProgress } from "./hooks/useBackgroundProgress";
@@ -49,6 +51,7 @@ import { parseTimeline, viewerWindow } from "./utils/photoTimeline";
 import { invoke } from "@tauri-apps/api/core";
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { apiFetch, getApiUrl } from "./services/api";
+import { turnMessage, turnPhotos, type TurnDirection } from "./components/photos/turnPhotos";
 
 export const App: React.FC = () => {
   const { 
@@ -333,6 +336,23 @@ export const App: React.FC = () => {
       }
     } catch (err) {
       console.error("Batch delete failed:", err);
+    }
+  };
+
+  // T58: turn the selected photos; the selection stays, so they can be turned again.
+  const [batchTurning, setBatchTurning] = useState(false);
+  const handleBatchTurn = async (direction: TurnDirection) => {
+    if (selectedPhotoIds.size === 0 || batchTurning) return;
+    setBatchTurning(true);
+    try {
+      const outcome = await turnPhotos(Array.from(selectedPhotoIds), direction);
+      const message = turnMessage(outcome, direction);
+      showToast(message.text, message.tone);
+      if (outcome.turned) loadPhotos();
+    } catch {
+      showToast("Those photos couldn't be turned. Please try again.", "warning");
+    } finally {
+      setBatchTurning(false);
     }
   };
 
@@ -990,6 +1010,52 @@ export const App: React.FC = () => {
                 >
                   <Download size={14} />
                   <span>Download</span>
+                </button>
+
+                {/* T58: Turn left / right */}
+                <button
+                  onClick={() => void handleBatchTurn("left")}
+                  className="clickable"
+                  aria-label="Turn left"
+                  title="Turn left"
+                  disabled={batchTurning}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: "30px",
+                    height: "30px",
+                    borderRadius: "var(--radius-full)",
+                    backgroundColor: "var(--glass-pill-bg)",
+                    border: "1px solid var(--glass-pill-border)",
+                    color: "var(--text-primary)",
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <RotateCcw size={14} />
+                </button>
+                <button
+                  onClick={() => void handleBatchTurn("right")}
+                  className="clickable"
+                  aria-label="Turn right"
+                  title="Turn right"
+                  disabled={batchTurning}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: "30px",
+                    height: "30px",
+                    borderRadius: "var(--radius-full)",
+                    backgroundColor: "var(--glass-pill-bg)",
+                    border: "1px solid var(--glass-pill-border)",
+                    color: "var(--text-primary)",
+                    flexShrink: 0,
+                    cursor: "pointer",
+                  }}
+                >
+                  <RotateCw size={14} />
                 </button>
 
                 {/* Add to Album */}

@@ -14,6 +14,8 @@ import { apiFetch, getThumbnailUrl } from "../services/api";
 import { collageRows, plural, storyKind, storyMeta } from "./stories/storiesFormat";
 import { CollagePreview } from "./CollagePreview";
 import { useStoryVideo } from "./stories/useStoryVideo";
+import { usePhotoFocus } from "../hooks/usePhotoFocus";
+import { focusStyle } from "../utils/photoFocus";
 
 /** Collage ideas shown at first; a big library can have over a hundred. */
 const COLLAGES_FIRST = 6;
@@ -31,12 +33,13 @@ const StoryCard: React.FC<{
   actions: React.ReactNode;
 }> = ({ story, onPlay, actions }) => {
   const [failed, setFailed] = useState(false);
+  const focus = usePhotoFocus(); // T59: the crop aims at the faces.
   const meta = storyMeta(story);
   return (
     <div className="sto-card">
       <button type="button" className="sto-card-play" onClick={onPlay} aria-label={`Play ${story.title}${meta ? `, ${meta}` : ""}`}>
         {story.cover_photo_id && !failed ? (
-          <img src={getThumbnailUrl(story.cover_photo_id)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />
+          <img src={getThumbnailUrl(story.cover_photo_id)} alt="" loading="lazy" draggable={false} style={focusStyle(focus, story.cover_photo_id)} onError={() => setFailed(true)} />
         ) : (
           <span className="sto-card-blank" aria-hidden="true" />
         )}
@@ -83,6 +86,7 @@ function prefersStill(): boolean {
  * pan (one still photo when motion is reduced). Play opens the story.
  */
 const StoryStage: React.FC<{ story: StoryModel; onPlay: () => void; onSave: () => void; onHide: () => void }> = ({ story, onPlay, onSave, onHide }) => {
+  const focusPoints = usePhotoFocus(); // T59
   const photos = (story.preview_photo_ids?.length ? story.preview_photo_ids : story.cover_photo_id ? [story.cover_photo_id] : []).slice(0, 4);
   const [shown, setShown] = useState(0);
   const still = prefersStill();
@@ -98,7 +102,7 @@ const StoryStage: React.FC<{ story: StoryModel; onPlay: () => void; onSave: () =
       <div className="sto-stage-photos" aria-hidden="true">
         {photos.length ? (
           photos.map((id, i) => (
-            <img key={id} src={getThumbnailUrl(id)} alt="" draggable={false} className={i === shown ? "is-on" : undefined} style={{ animationDuration: `${STAGE_SECONDS + 1.5}s` }} />
+            <img key={id} src={getThumbnailUrl(id)} alt="" draggable={false} className={i === shown ? "is-on" : undefined} style={{ ...focusStyle(focusPoints, id), animationDuration: `${STAGE_SECONDS + 1.5}s` }} />
           ))
         ) : (
           <span className="sto-card-blank" />
@@ -132,6 +136,7 @@ const StoryStage: React.FC<{ story: StoryModel; onPlay: () => void; onSave: () =
 };
 
 export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigate, onPhotoClick }) => {
+  const focusPoints = usePhotoFocus(); // T59: collage ideas crop around faces.
   const showToast = useAppStore((s) => s.showToast);
   const [forYou, setForYou] = useState<StoryModel[] | null>(null);
   const [saved, setSaved] = useState<StoryModel[]>([]);
@@ -421,7 +426,7 @@ export const StoriesView: React.FC<StoriesViewProps> = ({ onPlayStory, onNavigat
                       {collageRows(ids.length).map((cols, r) => (
                         <div key={r} className="sto-collage-row" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
                           {ids.slice(next, (next += cols)).map((id) => (
-                            <img key={id} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} />
+                            <img key={id} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} style={focusStyle(focusPoints, id)} />
                           ))}
                         </div>
                       ))}

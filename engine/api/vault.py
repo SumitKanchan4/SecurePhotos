@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from engine.database import db_connection, get_db_connection
 from engine.config import settings, resolve_media_path
 from engine.services.photo_versions import pair_order, stack_top
-from engine.services import vault_storage
+from engine.services import photo_turn, vault_storage
 from engine.services.work_queues import vault_files
 from engine.services.crypto_vault import (
     derive_key_from_card_cells,
@@ -669,7 +669,9 @@ async def stream_vault_photo(photo_id: int):
     conn = await get_db_connection()
     row = None
     try:
-        async with conn.execute("SELECT filepath, mime_type FROM photos WHERE id = ? AND is_encrypted = 1;", (photo_id,)) as cursor:
+        async with conn.execute(
+            "SELECT filepath, mime_type, rotation FROM photos WHERE id = ? AND is_encrypted = 1;", (photo_id,)
+        ) as cursor:
             row = await cursor.fetchone()
     finally:
         await conn.close()
@@ -680,6 +682,24 @@ async def stream_vault_photo(photo_id: int):
     enc_path = resolve_media_path(row["filepath"])
     if not enc_path.exists():
         raise HTTPException(status_code=404, detail="Encrypted file missing from disk.")
+
+    turn = photo_turn.normalize(row["rotation"])
+    if turn and (row["mime_type"] or "").startswith("image/"):
+        # T58: a photo the owner turned is shown turned: decrypted and turned in memory, never on disk.
+        def _turned_jpeg() -> bytes:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(decrypt_file_to_bytes(enc_path, mvk))) as im:
+                pixels = photo_turn.upright(im, turn).convert("RGB")
+            out = io.BytesIO()
+            pixels.save(out, "JPEG", quality=92)
+            return out.getvalue()
+
+        return Response(
+            content=await asyncio.to_thread(_turned_jpeg),  # H7
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, no-store, max-age=0"},
+        )
 
     def iter_chunks():
         for chunk in decrypt_file_chunked_stream(enc_path, mvk):
@@ -904,7 +924,7 @@ async def get_vault_thumbnail(photo_id: int):
     row = None
     try:
         async with conn.execute(
-            "SELECT filepath, thumbnail_path, mime_type FROM photos WHERE id = ? AND is_encrypted = 1;",
+            "SELECT filepath, thumbnail_path, mime_type, rotation FROM photos WHERE id = ? AND is_encrypted = 1;",
             (photo_id,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -954,11 +974,11 @@ async def get_vault_thumbnail(photo_id: int):
         raise HTTPException(status_code=404, detail="Thumbnail not pre-generated for encrypted video.")
 
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
 
         def _thumbnail_from_original() -> bytes:  # H7: decrypt + resize off the event loop.
             img = Image.open(io.BytesIO(decrypt_file_to_bytes(orig_path, mvk)))
-            img = ImageOps.exif_transpose(img)
+            img = photo_turn.upright(img, row["rotation"])  # T58: the owner's turn too.
             img.thumbnail((360, 360), Image.Resampling.LANCZOS)
             out = io.BytesIO()
             img.convert("RGB").save(out, format="JPEG", quality=85)

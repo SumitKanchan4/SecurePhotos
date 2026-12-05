@@ -22,6 +22,7 @@ from PIL import Image, ImageOps
 
 from engine.config import settings, resolve_media_path
 from engine.database import get_db_connection
+from engine.services import photo_turn
 from engine.services.face_clustering_service import recluster_all_faces
 from engine.services.face_recognition_service import (
     detect_and_embed_faces,
@@ -243,13 +244,16 @@ async def scan_photo_faces(conn, row, thumbnails_dir: Path) -> int:
                     (thumbnails_dir / f"{old_id}.webp").unlink(missing_ok=True)
                 return inserted
         if scan_path is not None:
+            # T58: faces are found (and their boxes stored) on the photo as shown, turned by the owner.
+            turn = 0 if is_video else await _photo_turn(conn, photo_id)
+
             # Run CPU/DirectML heavy detection in thread pool to keep asyncio loop responsive
             def _process(p_path: Path):
                 with Image.open(p_path) as raw_img:
                     # Upright first (owner feedback 2026-11-19): a phone photo stored sideways
                     # gave sideways faces and boxes in the wrong place, since faces are now found
                     # on the imported file, before 8K writes it upright.
-                    rgb_img = ImageOps.exif_transpose(raw_img).convert("RGB")
+                    rgb_img = photo_turn.upright(raw_img, turn).convert("RGB")
                     return detect_and_embed_faces(rgb_img)
 
             faces = await asyncio.to_thread(_process, scan_path)
@@ -268,6 +272,13 @@ async def scan_photo_faces(conn, row, thumbnails_dir: Path) -> int:
         await conn.execute("UPDATE photos SET faces_scanned = 1 WHERE id = ?;", (photo_id,))
         await conn.commit()
     return inserted
+
+
+async def _photo_turn(conn, photo_id: int) -> int:
+    """The owner's turn of a photo (T58), 0 if it has none."""
+    async with conn.execute("SELECT rotation FROM photos WHERE id = ?;", (photo_id,)) as cur:
+        row = await cur.fetchone()
+    return photo_turn.normalize(row[0] if row else 0)
 
 
 def get_scan_status() -> Dict[str, Any]:
