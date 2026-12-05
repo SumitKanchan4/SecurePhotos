@@ -10,7 +10,7 @@
  *   (progress, cancel, keep browsing) and then starts. "Not now" keeps only that action locked.
  */
 import React, { useEffect, useRef, useState } from "react";
-import { Brush, Download, Eraser, Loader2, Lock, MoreHorizontal, Palette, RotateCcw, ScanFace, SunMedium, X } from "lucide-react";
+import { Brush, Download, Eraser, Loader2, Lock, MoreHorizontal, Palette, RotateCcw, RotateCw, ScanFace, SunMedium, X } from "lucide-react";
 import { LimeMarks } from "./TouchUp";
 import { apiFetch } from "../../services/api";
 import {
@@ -27,7 +27,12 @@ import {
 
 const formatGb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
-export const ImproveMenu: React.FC<{ old: OldPhotoState }> = ({ old }) => {
+export const ImproveMenu: React.FC<{
+  old: OldPhotoState;
+  /** T58: Turn left / Turn right at the top of the menu (absent: the photo can't be turned). */
+  onTurn?: (direction: "left" | "right") => void;
+  turnBusy?: boolean;
+}> = ({ old, onTurn, turnBusy = false }) => {
   const [open, setOpen] = useState(false);
   const items = [
     old.options?.colour && { kind: "colour" as const, icon: <Palette size={15} />, hint: "Natural colours for a black-and-white photo" },
@@ -36,7 +41,7 @@ export const ImproveMenu: React.FC<{ old: OldPhotoState }> = ({ old }) => {
     old.options?.scratches && { kind: "scratches" as const, icon: <Eraser size={15} />, hint: "Creases, scratches and dust on old prints" },
   ].filter(Boolean) as { kind: ImproveKind; icon: React.ReactNode; hint: string }[];
   const again = old.options?.again ?? null;
-  if (!items.length && !again) return null;
+  if (!items.length && !again && !onTurn) return null;
   return (
     <div className="viewer-menu-anchor">
       <button
@@ -54,6 +59,25 @@ export const ImproveMenu: React.FC<{ old: OldPhotoState }> = ({ old }) => {
         <>
           <div className="viewer-menu-backdrop" onClick={() => setOpen(false)} />
           <div className="viewer-menu" role="menu" aria-label="More">
+            {onTurn &&
+              (["left", "right"] as const).map((direction) => (
+                <button
+                  key={direction}
+                  type="button"
+                  role="menuitem"
+                  disabled={turnBusy}
+                  onClick={() => {
+                    setOpen(false);
+                    onTurn(direction);
+                  }}
+                >
+                  {direction === "left" ? <RotateCcw size={15} /> : <RotateCw size={15} />}
+                  <span>
+                    <strong>{direction === "left" ? "Turn left" : "Turn right"}</strong>
+                    <small>{direction === "left" ? "A quarter turn to the left (Ctrl+Shift+R)" : "A quarter turn to the right (Ctrl+R)"}</small>
+                  </span>
+                </button>
+              ))}
             {again && (
               <button
                 type="button"

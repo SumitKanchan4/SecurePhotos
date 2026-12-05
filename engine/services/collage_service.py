@@ -10,10 +10,11 @@ import hashlib
 import logging
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 import aiosqlite
 from PIL import Image, ImageOps, ImageFilter
 
+from engine.services import photo_focus, photo_turn
 from engine.services.photo_people import MAIN_FACE_SHARE, only_named_main_faces
 from engine.services.photo_versions import one_per_pair
 from engine.services.stories_service import first_of_duplicates
@@ -232,6 +233,8 @@ def render_collage(
     canvas_width: int = 3840,
     canvas_height: int = 2160,
     background_color: Tuple[int, int, int] = (16, 19, 28),
+    turns: Optional[Sequence[int]] = None,
+    focus: Optional[Sequence[Optional[Tuple[float, float]]]] = None,
 ) -> Image.Image:
     """Renders a high-resolution 4K composite canvas from 2 to 9 source photos.
 
@@ -241,6 +244,9 @@ def render_collage(
         canvas_width: Width in pixels (default 3840 for 4K UHD).
         canvas_height: Height in pixels (default 2160 for 4K UHD).
         background_color: RGB tuple for canvas frame.
+        turns: Each photo's turn by the owner (T58), in the order of ``photo_paths``.
+        focus: Each photo's focus (T59, ``photo_focus``), in the same order: each box is cut
+            around it instead of the centre, so heads aren't cut off. None: lean to the top.
 
     Returns:
         Pillow Image instance of the rendered composite canvas.
@@ -272,13 +278,13 @@ def render_collage(
 
         try:
             with Image.open(src_path) as img:
-                img = ImageOps.exif_transpose(img)
-                # Crop and resize proportionally to fit bounding box with high acutance
+                img = photo_turn.upright(img, turns[i] if turns and i < len(turns) else 0)
+                # Crop around the photo's faces (T59) and resize to fill the box.
                 fitted = ImageOps.fit(
                     img,
                     (box_w, box_h),
                     method=Image.Resampling.LANCZOS,
-                    centering=(0.5, 0.5),
+                    centering=photo_focus.centering(focus[i] if focus and i < len(focus) else None),
                 )
                 if fitted.mode in ("RGBA", "P"):
                     fitted = fitted.convert("RGB")

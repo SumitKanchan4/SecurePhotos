@@ -4,13 +4,14 @@
  * Favourites, the automatic Collages album and Saved stories.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Download, FolderPlus, Heart, Images, LayoutGrid, Loader2, MoreHorizontal, Play, Trash2, X } from "lucide-react";
+import { ArrowLeft, Download, FolderPlus, Heart, Images, LayoutGrid, Loader2, MoreHorizontal, Play, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
 import type { AlbumItem, ImportProgressState, PhotoItem, StoryModel } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import { apiFetch, getApiUrl, getThumbnailUrl } from "../../services/api";
 import { fromPhotoItem, sortNewestFirst } from "../../utils/photoTimeline";
 import { PhotoTimeline } from "../photos/PhotoTimeline";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { turnMessage, turnPhotos, type TurnDirection } from "../photos/turnPhotos";
 import { AlbumSlideshowModal } from "../AlbumSlideshowModal";
 import { AddToAlbumModal } from "../AddToAlbumModal";
 import { CollageModal } from "../CollageModal";
@@ -18,6 +19,8 @@ import type { ImportResult } from "../import/importFormat";
 import { AddPhotosDialog } from "./AddPhotosDialog";
 import { AlbumImportStrip, type AlbumImportRunning } from "./AlbumImportStrip";
 import { albumImportSummary, albumPageMeta, isCollagesAlbum, plural } from "./albumsFormat";
+import { usePhotoFocus } from "../../hooks/usePhotoFocus";
+import { focusStyle } from "../../utils/photoFocus";
 
 export type AlbumPageTarget = { kind: "album"; album: AlbumItem } | { kind: "favourites" } | { kind: "stories" };
 
@@ -77,6 +80,7 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
   const [stopRequested, setStopRequested] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
+  const focusPoints = usePhotoFocus(); // T59: saved stories' covers crop around faces.
 
   useEffect(() => {
     mounted.current = true;
@@ -142,6 +146,15 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
   useEffect(() => {
     if (!importingHere && !ourImportPending) setStopRequested(false);
   }, [importingHere, ourImportPending]);
+
+  // T58: a photo turned here or in the viewer has a new size: lay the album out again.
+  useEffect(() => {
+    const onPhotosChanged = (e: Event) => {
+      if ((e as CustomEvent<{ action?: string }>).detail?.action === "turned") load();
+    };
+    window.addEventListener("photos-changed", onPhotosChanged);
+    return () => window.removeEventListener("photos-changed", onPhotosChanged);
+  }, [load]);
 
   // Selection belongs to this page: start empty and leave nothing selected behind.
   useEffect(() => {
@@ -318,6 +331,24 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
       showToast(`Moved ${plural(ids.length, "photo")} to Trash. You can restore them for 30 days.`, "success");
     } catch {
       showToast("Those photos couldn't be moved to Trash. Try again.", "warning");
+    }
+  };
+
+  // T58: turn the selected photos; the selection stays, so they can be turned again.
+  const [turning, setTurning] = useState(false);
+  const turnSelected = async (direction: TurnDirection) => {
+    const ids = selected.map((p) => p.id);
+    if (!ids.length || turning) return;
+    setTurning(true);
+    try {
+      const outcome = await turnPhotos(ids, direction);
+      const message = turnMessage(outcome, direction);
+      showToast(message.text, message.tone);
+      if (outcome.turned) onChanged(); // the album reloads on the "turned" event
+    } catch {
+      showToast("Those photos couldn't be turned. Please try again.", "warning");
+    } finally {
+      setTurning(false);
     }
   };
 
@@ -547,7 +578,7 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
             {savedStories.map((story) => (
               <button key={story.id} type="button" className="alb-story" onClick={() => onPlayStory?.(story.id)}>
                 <span className="alb-story-cover">
-                  {story.cover_photo_id ? <img src={getThumbnailUrl(story.cover_photo_id)} alt="" loading="lazy" draggable={false} /> : null}
+                  {story.cover_photo_id ? <img src={getThumbnailUrl(story.cover_photo_id)} alt="" loading="lazy" draggable={false} style={focusStyle(focusPoints, story.cover_photo_id)} /> : null}
                   <span className="alb-story-play" aria-hidden="true">
                     <Play size={14} fill="currentColor" />
                   </span>
@@ -637,6 +668,12 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
           )}
           <button type="button" className="alb-selbar-btn" onClick={download}>
             <Download size={14} /> Download
+          </button>
+          <button type="button" className="alb-selbar-btn" aria-label="Turn left" title="Turn left" disabled={turning} onClick={() => void turnSelected("left")}>
+            <RotateCcw size={14} />
+          </button>
+          <button type="button" className="alb-selbar-btn" aria-label="Turn right" title="Turn right" disabled={turning} onClick={() => void turnSelected("right")}>
+            <RotateCw size={14} />
           </button>
           <button type="button" className="alb-selbar-btn" onClick={moveToTrash}>
             <Trash2 size={14} /> Move to Trash

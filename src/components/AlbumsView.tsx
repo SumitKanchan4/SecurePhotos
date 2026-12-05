@@ -11,6 +11,8 @@ import { apiFetch, getThumbnailUrl } from "../services/api";
 import { AlbumPage, type AlbumPageTarget } from "./albums/AlbumPage";
 import { InlineSearch } from "./ui/InlineSearch";
 import { albumMeta, filterAlbums, isCollagesAlbum, plural } from "./albums/albumsFormat";
+import { usePhotoFocus } from "../hooks/usePhotoFocus";
+import { focusStyle } from "../utils/photoFocus";
 
 interface AlbumsViewProps {
   onLockAlbumToVault?: (albumId: number, isVault?: boolean) => void | Promise<void>;
@@ -62,10 +64,11 @@ const SystemCover: React.FC<{ kind: MadeKind; icon: React.ReactNode; badge: stri
 
 const Cover: React.FC<{ photoId?: number | null; className: string; icon?: React.ReactNode }> = ({ photoId, className, icon }) => {
   const [failed, setFailed] = useState(false);
+  const focus = usePhotoFocus(); // T59: the crop aims at the faces.
   return (
     <span className={className}>
       {photoId && !failed ? (
-        <img src={getThumbnailUrl(photoId)} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />
+        <img src={getThumbnailUrl(photoId)} alt="" loading="lazy" draggable={false} style={focusStyle(focus, photoId)} onError={() => setFailed(true)} />
       ) : (
         <span className="alb-cover-empty" aria-hidden="true">
           {icon ?? <Images size={22} />}

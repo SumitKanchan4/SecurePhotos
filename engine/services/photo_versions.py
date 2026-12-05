@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import aiosqlite
 from PIL import Image, ImageFilter, ImageOps
 
+from engine.services import photo_turn
 from engine.services.media_paths import ENC_SUFFIX, resolve_stored_path, to_db_path, unique_path
 
 logger = logging.getLogger("securephotos.photo_versions")
@@ -205,7 +206,7 @@ def xmp_packet(source_type: str) -> bytes:
     ).encode("utf-8")
 
 
-def encode_version(result: bytes, source: bytes, kinds: str, avif_quality: int) -> Tuple[bytes, int, int]:
+def encode_version(result: bytes, source: bytes, kinds: str, avif_quality: int, turn: int = 0) -> Tuple[bytes, int, int]:
     """Encodes the improved pixels as AVIF with the source photo's EXIF, colour profile and an AI label.
 
     Args:
@@ -213,6 +214,9 @@ def encode_version(result: bytes, source: bytes, kinds: str, avif_quality: int) 
         source: The photo it was made from (its EXIF and colour profile are kept).
         kinds: Merged improvement kinds, for the label.
         avif_quality: From the Settings quality slider.
+        turn: The source photo's turn by the owner (T58). The improved photo is a new file, so the
+            turn goes into its pixels: it is shown the same way, with no turn of its own, and the
+            faces copied from the source (stored as shown) still match.
 
     Returns:
         (AVIF bytes, width, height); decoded once to verify.
@@ -223,7 +227,7 @@ def encode_version(result: bytes, source: bytes, kinds: str, avif_quality: int) 
     if EXIF_ORIENTATION_TAG in exif:
         exif[EXIF_ORIENTATION_TAG] = 1  # The result's pixels are already upright.
     with Image.open(io.BytesIO(result)) as im:
-        pixels = ImageOps.exif_transpose(im).convert("RGB")
+        pixels = photo_turn.upright(im, turn).convert("RGB")
     kwargs: Dict[str, Any] = {"quality": avif_quality, "xmp": xmp_packet(source_type_for(kinds))}
     if len(exif):
         kwargs["exif"] = exif.tobytes()
@@ -363,7 +367,9 @@ async def create_version(
             raise VersionError("The photo to take the details from no longer exists.")
 
     source_bytes = await asyncio.to_thread(read_photo_bytes, src["filepath"], encrypted, key)
-    avif, width, height = await asyncio.to_thread(encode_version, result, source_bytes, kinds, await _avif_quality())
+    avif, width, height = await asyncio.to_thread(
+        encode_version, result, source_bytes, kinds, await _avif_quality(), photo_turn.normalize(src["rotation"])
+    )
     del source_bytes
     file_hash = hashlib.sha256(avif).hexdigest()
     dest, thumb_dest = await asyncio.to_thread(_write_files, src, avif, file_hash, kind, key if encrypted else None)
