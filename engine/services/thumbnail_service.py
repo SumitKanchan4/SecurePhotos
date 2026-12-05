@@ -12,6 +12,7 @@ from typing import Optional, Tuple
 from PIL import Image, ImageOps, ImageFilter
 
 from engine.config import settings
+from engine.services import photo_turn
 
 logger = logging.getLogger("securephotos.thumbnail_service")
 
@@ -41,12 +42,13 @@ def calculate_file_hash(filepath: Path | str) -> str:
     return sha256.hexdigest()
 
 
-def get_sharded_thumbnail_path(file_hash: str, is_encrypted: bool = False) -> Path:
+def get_sharded_thumbnail_path(file_hash: str, is_encrypted: bool = False, turn: int = 0) -> Path:
     """Computes the 2-character sharded destination path for a micro-thumbnail.
 
     Args:
         file_hash: 64-character SHA-256 hash.
         is_encrypted: Whether the thumbnail should use .enc extension.
+        turn: The owner's turn (T58); a turned photo's thumbnail is its own file ("{hash}_r90").
 
     Returns:
         Path instance pointing to 'thumbnails/{xx}/{hash}.webp' (or .enc).
@@ -55,7 +57,8 @@ def get_sharded_thumbnail_path(file_hash: str, is_encrypted: bool = False) -> Pa
     ext = ".enc" if is_encrypted else ".webp"
     sharded_dir = settings.thumbnails_dir / prefix
     sharded_dir.mkdir(parents=True, exist_ok=True)
-    return sharded_dir / f"{file_hash}{ext}"
+    suffix = f"_r{photo_turn.normalize(turn)}" if photo_turn.normalize(turn) else ""
+    return sharded_dir / f"{file_hash}{suffix}{ext}"
 
 
 def get_sharded_preview_path(file_hash: str, is_encrypted: bool = False) -> Path:
@@ -80,6 +83,7 @@ def generate_micro_thumbnail(
     file_hash: Optional[str] = None,
     size: int = 1024,
     force: bool = False,
+    turn: int = 0,
 ) -> Tuple[Path, int, int]:
     """Generates a high-speed 1024px Ultra-Crisp Retina micro-thumbnail for virtualized grid rendering.
 
@@ -88,6 +92,7 @@ def generate_micro_thumbnail(
         file_hash: Optional pre-calculated SHA-256 hash.
         size: Maximum bounding box dimension in pixels (default 1024px for High-DPI & panoramic crops).
         force: If True, forces regeneration even if cached thumbnail exists.
+        turn: The owner's turn of the photo (T58), applied after the file's own orientation.
 
     Returns:
         Tuple containing (thumbnail_path, width, height).
@@ -96,7 +101,7 @@ def generate_micro_thumbnail(
     if not file_hash:
         file_hash = calculate_file_hash(src_path)
 
-    dest_path = get_sharded_thumbnail_path(file_hash, is_encrypted=False)
+    dest_path = get_sharded_thumbnail_path(file_hash, is_encrypted=False, turn=turn)
 
     # Return existing thumbnail if already generated and at least requested size
     if dest_path.exists() and not force:
@@ -107,10 +112,10 @@ def generate_micro_thumbnail(
     dest_path.parent.mkdir(parents=True, exist_ok=True)
 
     with Image.open(src_path) as img:
-        # Correct orientation from EXIF tags
-        img = ImageOps.exif_transpose(img)
+        # Upright: the file's EXIF orientation, then the owner's turn (T58).
+        img = photo_turn.upright(img, turn)
         img.thumbnail((size, size), Image.Resampling.LANCZOS)
-        
+
         # Convert RGBA/P to RGB for clean WebP compression
         if img.mode in ("RGBA", "P"):
             img = img.convert("RGB")

@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from engine.database import db_connection
+from engine.services import photo_turn
 
 logger = logging.getLogger("securephotos.photo_size")
 
@@ -188,9 +189,11 @@ async def _resize(photo_id: int, choice: str, remember: bool, ai: Optional[bool]
     made_by_ai = bool(report.get("ai"))
     async with db_connection() as conn:
         await conn.execute(
-            """UPDATE photos SET filepath = ?, filename = ?, mime_type = 'image/avif', file_hash = ?, file_size = ?,
-                      width = ?, height = ?, preview_path = NULL, size_choice = ?, size_ai = ? WHERE id = ?;""",
-            (to_db_path(dest), dest.name, new_hash, len(data), width, height, choice if remember else None, int(made_by_ai), photo_id),
+            f"""UPDATE photos SET filepath = ?, filename = ?, mime_type = 'image/avif', file_hash = ?, file_size = ?,
+                      {photo_turn.SHOWN_SIZE_SQL}, preview_path = NULL, size_choice = ?, size_ai = ? WHERE id = ?;""",
+            # T58: the size as shown, if the owner turned the photo.
+            (to_db_path(dest), dest.name, new_hash, len(data), *photo_turn.shown_size_params(width, height),
+             choice if remember else None, int(made_by_ai), photo_id),
         )
         await conn.commit()
     # The row points at the new file: the old one and its preview are no longer needed.

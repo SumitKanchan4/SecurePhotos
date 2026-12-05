@@ -288,7 +288,8 @@ async def generate_through_the_years_story(person_id: int) -> Optional[StoryMode
 
         async with conn.execute(
             """
-            SELECT p.id, p.filename, p.taken_at, strftime('%Y', p.taken_at) as yr, f.box_x, f.box_y
+            SELECT p.id, p.filename, p.taken_at, strftime('%Y', p.taken_at) as yr,
+                   f.box_x + f.box_w / 2.0 AS face_x, f.box_y + f.box_h / 2.0 AS face_y
             FROM photos p
             JOIN faces f ON p.id = f.photo_id
             WHERE f.person_id = ? AND p.is_encrypted = 0 AND p.taken_at IS NOT NULL AND p.trashed_at IS NULL AND """ + STORY_P + """
@@ -309,8 +310,9 @@ async def generate_through_the_years_story(person_id: int) -> Optional[StoryMode
                 taken_at=r["taken_at"],
                 year_label=r["yr"],
                 transition_type="zoom_in",
-                focal_x=_safe_float(r["box_x"]),
-                focal_y=_safe_float(r["box_y"]),
+                # The slow zoom aims at the middle of the face (T59; it used the box's corner).
+                focal_x=_safe_float(r["face_x"]),
+                focal_y=_safe_float(r["face_y"]),
             )
             for r in rows
         ]

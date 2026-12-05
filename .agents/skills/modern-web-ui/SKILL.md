@@ -30,7 +30,7 @@ The full specification is [`docs/design_system.md`](../../../docs/design_system.
 - Each screen keeps its wording, date and count helpers in a tested `*Format.ts` next to it.
 
 ## 4. Keyboard
-- App-wide: Ctrl+K search, T theme, L lock the vault, Esc closes the top menu or dialog, then clears the selection. Viewer: arrows or J/K, F, I, L, Delete, + / − / 0. Guard new shortcuts so they don't fire while typing in an input.
+- App-wide: Ctrl+K search, T theme, L lock the vault, Esc closes the top menu or dialog, then clears the selection. Viewer: arrows or J/K, F, I, L, Delete, + / − / 0, Ctrl+R / Ctrl+Shift+R (turn). Guard new shortcuts so they don't fire while typing in an input.
 
 ## 5. Checking
 - Look at every changed screen in dark **and** light on a throwaway library (`SECUREPHOTOS_DATA_DIR`), and run the contrast scan (no light text on lime, no lime text in light). Component tests sit next to the screen and must fail without the change.

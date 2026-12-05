@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { X, FolderPlus, Folder, Plus, Check, Loader2 } from "lucide-react";
 import { AlbumItem } from "../types";
 import { apiFetch, getThumbnailUrl } from "../services/api";
+import { usePhotoFocus } from "../hooks/usePhotoFocus";
+import { focusStyle } from "../utils/photoFocus";
 
 interface AddToAlbumModalProps {
   isOpen: boolean;
@@ -18,6 +20,7 @@ export const AddToAlbumModal: React.FC<AddToAlbumModalProps> = ({
 }) => {
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const focusPoints = usePhotoFocus(); // T59: album covers crop around faces.
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [newAlbumName, setNewAlbumName] = useState("");
   const [showCreateInput, setShowCreateInput] = useState(false);
@@ -294,7 +297,7 @@ export const AddToAlbumModal: React.FC<AddToAlbumModalProps> = ({
                       <img
                         src={getThumbnailUrl(album.cover_photo_id)}
                         alt={album.name}
-                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                        style={{ width: "100%", height: "100%", objectFit: "cover", ...focusStyle(focusPoints, album.cover_photo_id) }}
                       />
                     ) : (
                       <Folder size={18} style={{ color: "var(--text-muted)" }} />

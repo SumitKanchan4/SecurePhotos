@@ -858,6 +858,10 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
             await conn.execute("ALTER TABLE photos ADD COLUMN ai_params TEXT;")
         if "edited_at" not in existing_photo_cols:
             await conn.execute("ALTER TABLE photos ADD COLUMN edited_at DATETIME;")
+        # T58 (owner, 2026-12-05): a photo turned by hand, in degrees clockwise (0, 90, 180, 270),
+        # on top of the turn its file asks for. The file itself is never changed.
+        if "rotation" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN rotation INTEGER NOT NULL DEFAULT 0;")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_derived_from ON photos (derived_from_id);")
         # A8: who marked a photo as a document. 'scan' = "Find in photos" (re-checked when the
         # rules change); NULL = the user, or added as a document. Earlier marks that look

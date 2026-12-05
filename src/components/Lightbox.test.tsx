@@ -282,7 +282,8 @@ describe("Lightbox layout (redesign R3)", () => {
     const { onToggleFavorite } = renderViewer();
     const bar = screen.getByRole("banner");
     const order = Array.from(bar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"));
-    expect(order).toEqual(["Back", "Zoom out", "Zoom to actual size", "Zoom in", "Add to favourites", "Download", "Show details", "Move to Trash", "Move to Vault"]);
+    // T58: Turn right after the zoom, and the … menu (Turn left / Turn right) for every photo.
+    expect(order).toEqual(["Back", "Zoom out", "Zoom to actual size", "Zoom in", "Turn right", "Add to favourites", "More", "Download", "Show details", "Move to Trash", "Move to Vault"]);
     fireEvent.click(screen.getByRole("button", { name: "Add to favourites" }));
     expect(onToggleFavorite).toHaveBeenCalledWith(7);
     expect(screen.getByRole("button", { name: "Remove from favourites" })).toHaveAttribute("aria-pressed", "true");
