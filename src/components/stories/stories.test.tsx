@@ -150,7 +150,9 @@ describe("StoriesView", () => {
     await act(async () => {
       fireEvent.click(download);
     });
-    expect(screen.getByRole("button", { name: "Making video · 40%: Kerala road trip" })).toBeDisabled();
+    // The engine's answer is read after the click returns: wait for it (it failed now and then
+    // when the whole suite ran). The next check comes a second later, so 40% stays up till then.
+    expect(await screen.findByRole("button", { name: "Making video · 40%: Kerala road trip" })).toBeDisabled();
     expect(useAppStore.getState().showToast).toHaveBeenCalledWith(
       "Making a video of Kerala road trip. It goes to your Downloads folder when it's ready.",
       "info",
