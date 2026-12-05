@@ -22,6 +22,10 @@ export interface ImportResult {
   cancelled?: boolean;
   /** Into the vault: "vault_locked" when the vault locked and the rest stopped. */
   stopped_reason?: string | null;
+  /** Importing into an album: how many are new in that album (T56). */
+  album_linked_count?: number;
+  /** The files that couldn't be read (the first 20). */
+  failed_names?: string[];
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;

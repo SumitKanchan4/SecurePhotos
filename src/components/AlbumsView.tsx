@@ -179,6 +179,7 @@ export const AlbumsView: React.FC<AlbumsViewProps> = ({ onLockAlbumToVault, onPh
         onToggleFavorite={onToggleFavorite}
         onPlayStory={onPlayStory}
         onLockAlbumToVault={onLockAlbumToVault}
+        importProgress={importProgress}
       />
     );
   }

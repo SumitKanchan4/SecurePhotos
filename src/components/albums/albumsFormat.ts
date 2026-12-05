@@ -58,6 +58,36 @@ export function isCollagesAlbum(album: Pick<AlbumItem, "name">): boolean {
   return album.name.trim().toLowerCase() === "collages";
 }
 
+/** The album import strip while it runs (T56): "Adding 12 of 43". */
+export function albumImportLine(p: { completed: number; total: number; stopping?: boolean; waiting?: boolean }): string {
+  if (p.waiting) return "Waiting for another import to finish…";
+  if (p.stopping) return "Stopping after this file…";
+  if (p.total <= 0) return "Getting ready…";
+  return `Adding ${Math.min(p.completed, p.total).toLocaleString()} of ${p.total.toLocaleString()}`;
+}
+
+export interface AlbumImportSummary {
+  headline: string;
+  /** Short extra facts, shown after the headline ("2 were already in your library"). */
+  details: string[];
+  tone: "success" | "info" | "warning";
+}
+
+/** What the strip says once an import into an album has ended (T56). */
+export function albumImportSummary(
+  r: { imported: number; skipped: number; failed: number; cancelled?: boolean; album_linked_count?: number },
+  albumName: string,
+): AlbumImportSummary {
+  const added = r.album_linked_count ?? r.imported;
+  const details: string[] = [];
+  if (r.skipped) details.push(`${r.skipped.toLocaleString()} ${r.skipped === 1 ? "was" : "were"} already in your library, so ${r.skipped === 1 ? "it wasn't" : "they weren't"} copied again`);
+  if (r.failed) details.push(`${r.failed.toLocaleString()} couldn't be read`);
+  if (r.cancelled) return { headline: `Stopped. Added ${plural(added, "item")} to ${albumName}`, details, tone: "info" };
+  if (added > 0) return { headline: `Added ${plural(added, "item")} to ${albumName}`, details, tone: r.failed ? "warning" : "success" };
+  if (r.failed && !r.skipped) return { headline: "Nothing was added", details: [`${plural(r.failed, "file")} couldn't be read. Check that they open on this computer`], tone: "warning" };
+  return { headline: `Everything you chose is already in ${albumName}`, details: r.failed ? [`${r.failed.toLocaleString()} couldn't be read`] : [], tone: "info" };
+}
+
 /** Albums whose name contains the search text (case-insensitive). */
 export function filterAlbums<T extends Pick<AlbumItem, "name">>(albums: T[], query: string): T[] {
   const q = query.trim().toLowerCase();

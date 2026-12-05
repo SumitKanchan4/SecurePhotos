@@ -413,6 +413,11 @@ export interface ImportProgressState {
   imported: number;
   skipped: number;
   failed?: number;
+  /** Importing into an album: how many have gone into it so far (T56). */
+  album_linked?: number;
+  /** When the import started (seconds since 1970), for the time left. */
+  started_at?: number | null;
+  cancel_requested?: boolean;
 }
 
 export interface ImportResponse {
