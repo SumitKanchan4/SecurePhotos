@@ -163,6 +163,8 @@ class ImportResponse(BaseModel):
     unsupported: int = 0
     # Into the vault: "vault_locked" when the vault locked during the import and the rest stopped.
     stopped_reason: Optional[str] = None
+    # Names of the files that couldn't be read (the first MAX_FAILED_NAMES), so the app can say which.
+    failed_names: List[str] = []
 
 
 class OptimizationProgressResponse(BaseModel):
@@ -1531,7 +1533,34 @@ import_progress_state: Dict[str, Any] = {
     "imported": 0,
     "skipped": 0,
     "failed": 0,
+    # Importing into an album: how many have been added to it so far (T56).
+    "album_linked": 0,
 }
+
+# At most this many unreadable file names are reported back after an import.
+MAX_FAILED_NAMES = 20
+
+
+async def _add_to_album_now(conn: Any, album_id: int, photo_id: int) -> bool:
+    """Adds one just-imported photo to the album and saves it straight away (T56).
+
+    The album then fills while the import runs, instead of all at once at the end. The first
+    photo becomes the cover of an album that has none.
+
+    Returns:
+        True when the photo is new in the album, False when it was already there.
+    """
+    cur = await conn.execute(
+        "INSERT OR IGNORE INTO photo_album (photo_id, album_id) VALUES (?, ?);",
+        (photo_id, album_id),
+    )
+    added = cur.rowcount > 0
+    await conn.execute(
+        "UPDATE albums SET cover_photo_id = ? WHERE id = ? AND cover_photo_id IS NULL;",
+        (photo_id, album_id),
+    )
+    await conn.commit()
+    return added
 
 
 @router.get("/import-progress")
@@ -1590,15 +1619,18 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
     skipped = 0
     failed = 0
     imported_photo_ids: List[int] = []
-    existing_photo_ids_to_link: List[int] = []
+    failed_names: List[str] = []
 
     album_name = None
+    # Photos go into the album as they come in (T56), while the album exists.
+    linking_to_album = False
     if payload.album_id:
         try:
             async with conn.execute("SELECT name FROM albums WHERE id = ?;", (payload.album_id,)) as a_cur:
                 a_row = await a_cur.fetchone()
                 if a_row:
                     album_name = a_row["name"]
+                    linking_to_album = True
         except Exception as e:
             # Only the progress label needs the name; the import itself goes on.
             logger.warning("Could not read the album name for import progress: %s", e)
@@ -1616,6 +1648,7 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
         "imported": 0,
         "skipped": 0,
         "failed": 0,
+        "album_linked": 0,
     })
 
     album_linked_count = 0
@@ -1647,6 +1680,8 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
                     added_to_vault += 1
                 elif outcome == vault_import.FAILED:
                     failed += 1
+                    if len(failed_names) < MAX_FAILED_NAMES:
+                        failed_names.append(file_path.name)
                 else:
                     skipped += 1
                 import_progress_state.update(imported=imported, skipped=skipped, failed=failed, completed_count=idx + 1)
@@ -1667,10 +1702,19 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
                         imported_photo_ids.append(photo_id)
                         import_progress_state["imported"] = imported
                     else:
+                        # Already in the library: it still goes into the album.
                         skipped += 1
                         import_progress_state["skipped"] = skipped
-                        if payload.album_id:
-                            existing_photo_ids_to_link.append(photo_id)
+                    if linking_to_album:
+                        try:
+                            if await _add_to_album_now(conn, payload.album_id, photo_id):
+                                album_linked_count += 1
+                                import_progress_state["album_linked"] = album_linked_count
+                        except Exception as album_err:  # noqa: BLE001 - the photo itself is safely imported
+                            # Most likely the album was deleted during the import: stop adding to it.
+                            linking_to_album = False
+                            await conn.rollback()
+                            logger.warning("Stopped adding imported photos to album %s: %s", payload.album_id, album_err)
                 else:
                     skipped += 1
                     import_progress_state["skipped"] = skipped
@@ -1678,33 +1722,12 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
                 logger.error("Failed to ingest %s: %s", file_path, err, exc_info=True)
                 failed += 1
                 import_progress_state["failed"] = failed
+                if len(failed_names) < MAX_FAILED_NAMES:
+                    failed_names.append(file_path.name)
             finally:
                 import_progress_state["completed_count"] = idx + 1
                 # Cooperative yield to allow concurrent /import-progress polling requests
                 await asyncio.sleep(0)
-
-        # If an album_id was specified, link both newly imported photos and existing library duplicates to the album
-        all_album_photo_ids = list(dict.fromkeys(imported_photo_ids + existing_photo_ids_to_link))
-        if payload.album_id and all_album_photo_ids:
-            try:
-                async with conn.execute("SELECT id, cover_photo_id FROM albums WHERE id = ?;", (payload.album_id,)) as a_cur:
-                    album_row = await a_cur.fetchone()
-                if album_row:
-                    for pid in all_album_photo_ids:
-                        cur = await conn.execute(
-                            "INSERT OR IGNORE INTO photo_album (photo_id, album_id) VALUES (?, ?);",
-                            (pid, payload.album_id),
-                        )
-                        if cur.rowcount > 0:
-                            album_linked_count += 1
-                    if not album_row["cover_photo_id"] and all_album_photo_ids:
-                        await conn.execute(
-                            "UPDATE albums SET cover_photo_id = ? WHERE id = ?;",
-                            (all_album_photo_ids[0], payload.album_id),
-                        )
-                    await conn.commit()
-            except Exception as album_err:
-                logger.warning("Failed to link imported photos to album %s: %s", payload.album_id, album_err)
 
     finally:
         import_progress_state["is_active"] = False
@@ -1733,4 +1756,5 @@ async def _import_batch(payload: ImportRequest, background_tasks: BackgroundTask
         cancelled=cancelled,
         unsupported=unsupported,
         stopped_reason=stopped_reason,
+        failed_names=failed_names,
     )
