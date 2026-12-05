@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, FolderPlus, Heart, Images, LayoutGrid, Loader2, MoreHorizontal, Play, Trash2, X } from "lucide-react";
-import type { AlbumItem, PhotoItem, StoryModel } from "../../types";
+import type { AlbumItem, ImportProgressState, PhotoItem, StoryModel } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import { apiFetch, getApiUrl, getThumbnailUrl } from "../../services/api";
 import { fromPhotoItem, sortNewestFirst } from "../../utils/photoTimeline";
@@ -14,8 +14,10 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { AlbumSlideshowModal } from "../AlbumSlideshowModal";
 import { AddToAlbumModal } from "../AddToAlbumModal";
 import { CollageModal } from "../CollageModal";
+import type { ImportResult } from "../import/importFormat";
 import { AddPhotosDialog } from "./AddPhotosDialog";
-import { albumPageMeta, isCollagesAlbum, plural } from "./albumsFormat";
+import { AlbumImportStrip, type AlbumImportRunning } from "./AlbumImportStrip";
+import { albumImportSummary, albumPageMeta, isCollagesAlbum, plural } from "./albumsFormat";
 
 export type AlbumPageTarget = { kind: "album"; album: AlbumItem } | { kind: "favourites" } | { kind: "stories" };
 
@@ -30,7 +32,12 @@ interface AlbumPageProps {
   onToggleFavorite?: (photoId: number) => void;
   onPlayStory?: (storyId: number) => void;
   onLockAlbumToVault?: (albumId: number, isVault?: boolean) => void | Promise<void>;
+  /** The app's import progress (polled once a second), to follow an import into this album (T56). */
+  importProgress?: ImportProgressState | null;
 }
+
+/** How often the album's photos are fetched again while files come into it (T56). */
+const LIVE_REFRESH_MS = 2500;
 
 export const AlbumPage: React.FC<AlbumPageProps> = ({
   target,
@@ -42,6 +49,7 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
   onToggleFavorite,
   onPlayStory,
   onLockAlbumToVault,
+  importProgress = null,
 }) => {
   const showToast = useAppStore((s) => s.showToast);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
@@ -64,7 +72,18 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
   const [slideshow, setSlideshow] = useState(false);
   const [addToAlbum, setAddToAlbum] = useState(false);
   const [collage, setCollage] = useState(false);
+  // T56: files chosen on this computer coming into this album. `result` is set once they are in.
+  const [importRun, setImportRun] = useState<{ total: number; result: ImportResult | null } | null>(null);
+  const [stopRequested, setStopRequested] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (target.kind === "stories") return;
@@ -86,6 +105,43 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
   useEffect(() => {
     load();
   }, [load, refreshKey]);
+
+  // T56: an import into this album (also one started before this page was opened).
+  const importingHere = !!album && !!importProgress?.is_active && importProgress.album_id === album.id;
+  const ourImportPending = !!importRun && !importRun.result;
+  const importRunning: AlbumImportRunning | null = importRun?.result
+    ? null
+    : importingHere && importProgress
+    ? {
+        completed: importProgress.completed_count,
+        total: importProgress.total_count,
+        startedAt: importProgress.started_at ?? null,
+        stopping: stopRequested || !!importProgress.cancel_requested,
+        waiting: false,
+      }
+    : ourImportPending
+    ? { completed: 0, total: importRun.total, startedAt: null, stopping: stopRequested, waiting: !!importProgress?.is_active }
+    : null;
+
+  // The photos appear while they come in: fetch the album again when more have gone into it.
+  const linkedSoFar = importingHere ? importProgress?.album_linked ?? 0 : 0;
+  const linkedRef = useRef(linkedSoFar);
+  linkedRef.current = linkedSoFar;
+  useEffect(() => {
+    if (!importingHere) return;
+    let shown = 0;
+    const timer = setInterval(() => {
+      if (linkedRef.current > shown) {
+        shown = linkedRef.current;
+        load();
+      }
+    }, LIVE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [importingHere, load]);
+
+  useEffect(() => {
+    if (!importingHere && !ourImportPending) setStopRequested(false);
+  }, [importingHere, ourImportPending]);
 
   // Selection belongs to this page: start empty and leave nothing selected behind.
   useEffect(() => {
@@ -279,6 +335,51 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
     showToast(`Downloading ${plural(selected.length, "photo")} to your Downloads folder.`, "info");
   };
 
+  /** Brings files from this computer straight into this album (T56); the dialog is already closed. */
+  const importFiles = async (paths: string[]) => {
+    if (!album) return;
+    const albumId = album.id;
+    const albumName = name;
+    setAdding(false);
+    setStopRequested(false);
+    setImportRun({ total: paths.length, result: null });
+    try {
+      const res = await apiFetch("/api/photos/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_paths: paths, album_id: albumId, mode: "managed" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "");
+      window.dispatchEvent(new CustomEvent("photos-changed", { detail: { action: "imported", albumId } }));
+      if (mounted.current) {
+        setImportRun({ total: paths.length, result: data as ImportResult });
+        load();
+        onChanged();
+      } else {
+        // The page was left meanwhile: say what happened in a message instead.
+        const summary = albumImportSummary(data as ImportResult, albumName);
+        showToast(`${[summary.headline, ...summary.details].join(". ")}.`, summary.tone);
+      }
+    } catch (err) {
+      if (mounted.current) setImportRun(null);
+      showToast(err instanceof Error && err.message ? err.message : `Those files couldn't be added to ${albumName}. Try again.`, "warning");
+    }
+  };
+
+  const stopImport = async () => {
+    setStopRequested(true);
+    try {
+      const res = await apiFetch("/api/photos/import/cancel", { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      setStopRequested(false);
+      showToast("The import couldn't be stopped. Try again.", "warning");
+    }
+  };
+
+  const importSummary = importRun?.result ? albumImportSummary(importRun.result, name) : null;
+
   const subtitle =
     target.kind === "stories"
       ? plural(savedStories.length, "story", "stories")
@@ -420,6 +521,17 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
         </div>
       )}
 
+      {(importRunning || importSummary) && (
+        <AlbumImportStrip
+          running={importRunning}
+          summary={importSummary}
+          failedNames={importRun?.result?.failed_names}
+          nowSec={Date.now() / 1000}
+          onStop={stopImport}
+          onDismiss={() => setImportRun(null)}
+        />
+      )}
+
       {target.kind === "stories" ? (
         savedStories.length === 0 ? (
           <div className="dash-empty">
@@ -459,7 +571,13 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
             minScrubberSections={4}
             empty={
               <div className="dash-empty">
-                {target.kind === "favourites" ? (
+                {importRunning ? (
+                  <>
+                    <Loader2 size={22} className="spin" />
+                    <h2>Bringing your photos in</h2>
+                    <p>They show up here as they come in. You can keep using the app.</p>
+                  </>
+                ) : target.kind === "favourites" ? (
                   <>
                     <Heart aria-hidden="true" />
                     <h2>No favourites yet</h2>
@@ -560,6 +678,7 @@ export const AlbumPage: React.FC<AlbumPageProps> = ({
             load();
             onChanged();
           }}
+          onImportFiles={importFiles}
         />
       )}
       <AlbumSlideshowModal isOpen={slideshow} albumName={name} photos={sorted} onClose={() => setSlideshow(false)} />
