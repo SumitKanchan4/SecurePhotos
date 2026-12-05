@@ -98,5 +98,5 @@ jobs:
       - name: Rust check
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
-      - name: Rust tests (engine access token, engine stops with the app)
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test token_rng --test engine_job --test library_dir
+      - name: Rust tests (engine access token, engine stops with the app, drive messages)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test token_rng --test engine_job --test library_dir --test engine_exit

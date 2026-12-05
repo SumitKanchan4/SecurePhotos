@@ -20,6 +20,7 @@ import {
   Users,
 } from "lucide-react";
 import { NavTab, useAppStore } from "../../store/useAppStore";
+import type { EngineProblemKind } from "../../types";
 import appIcon from "../../assets/brand/app-icon.svg";
 
 export interface RailItem {
@@ -46,9 +47,12 @@ export function railStatus(
   isDriveConnected: boolean,
   engineRunning: boolean | undefined,
   hasIssue: boolean,
+  problem?: EngineProblemKind | null,
 ): { tone: "ok" | "starting" | "problem"; text: string } {
-  if (!isDriveConnected) return { tone: "problem", text: "Library drive not connected" };
+  if (!isDriveConnected || problem === "drive_unplugged") return { tone: "problem", text: "Library drive not connected" };
   if (engineRunning) return { tone: "ok", text: "Library ready · engine running" };
+  // T57: the drive is back, but the app runs from it too, so only a restart helps.
+  if (problem === "drive_dropped") return { tone: "problem", text: "Drive was unplugged: restart the app" };
   if (hasIssue) return { tone: "problem", text: "Engine offline: open Settings to fix" };
   return { tone: "starting", text: "Engine starting…" };
 }
@@ -70,7 +74,7 @@ export const IconRail: React.FC = () => {
   const hasIssue = Boolean(
     prerequisites && (!prerequisites.vcredist?.installed || !prerequisites.python?.installed || !!prerequisites.error_message),
   );
-  const status = railStatus(isDriveConnected, prerequisites?.backend.running, hasIssue);
+  const status = railStatus(isDriveConnected, prerequisites?.backend.running, hasIssue, prerequisites?.error_kind);
   const dotColor = status.tone === "ok" ? "var(--accent-fill)" : status.tone === "problem" ? "var(--accent-danger)" : "var(--accent-warning)";
 
   return (

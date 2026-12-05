@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+mod engine_exit;
 mod job;
 mod library;
 mod token;
@@ -87,6 +88,9 @@ pub struct SystemPrerequisites {
     pub vcredist: VcRedistPrerequisite,
     pub all_ready: bool,
     pub error_message: Option<String>,
+    /// Which problem `error_message` describes (T57): "drive_unplugged", "drive_dropped",
+    /// "engine_stopped" or "start_refused". The banner picks its title and buttons from it.
+    pub error_kind: Option<&'static str>,
 }
 
 #[cfg(target_os = "windows")]
@@ -330,20 +334,28 @@ fn check_system_prerequisites(state: tauri::State<AppEngineState>) -> SystemPrer
     }
 
     let mut error_message: Option<String> = None;
+    let mut error_kind: Option<&'static str> = None;
     if !vcredist_installed {
         error_message = Some("Microsoft Visual C++ 2015-2022 Redistributable (x64) is not installed. This is required on Windows for local AI super-resolution and face recognition.".to_string());
     } else if !backend_running {
-        // Inspect if child process has exited prematurely
-        if let Ok(mut lock) = state.process.lock() {
-            if let Some(ref mut child) = *lock {
-                if let Ok(Some(exit_status)) = child.try_wait() {
-                    error_message = Some(format!("AI Engine process exited prematurely ({exit_status}). Check startup logs for details."));
-                }
-            }
+        // The engine this app started has stopped: say why in words the person can act on (T57).
+        let exit_code = state
+            .process
+            .lock()
+            .ok()
+            .and_then(|mut lock| lock.as_mut().and_then(|child| child.try_wait().ok().flatten()))
+            .map(|status| status.code());
+        if let Some(code) = exit_code {
+            let problem = engine_exit::classify(code, engine_exit::library_reachable(&library_dir()));
+            error_message = Some(problem.message().to_string());
+            error_kind = Some(problem.kind());
         }
         if error_message.is_none() {
             if let Ok(last) = state.last_start_error.lock() {
                 error_message = last.clone();
+            }
+            if error_message.is_some() {
+                error_kind = Some("start_refused");
             }
         }
     }
@@ -369,6 +381,7 @@ fn check_system_prerequisites(state: tauri::State<AppEngineState>) -> SystemPrer
         },
         all_ready,
         error_message,
+        error_kind,
     }
 }
 
