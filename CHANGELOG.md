@@ -23,6 +23,10 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **Adding photos to an album from this computer shows how it's going.** The window closes as soon as you choose the files. The album then shows "Adding 12 of 43", the time left and Stop, and the photos appear one by one. At the end it says what was added, which ones were already in your library, and which files couldn't be read.
 - **Add photos lists your whole library,** not only the newest 500 photos, and an empty library says so instead of "every photo is already in this album".
 
+### Photos
+- **Turn a photo.** Turn a sideways photo in the viewer with the turn button or Ctrl+R (Ctrl+Shift+R turns it left; both are also in the "…" menu), or several at once from the selection bar. The turn is remembered everywhere: the grid, albums, stories, collages, downloads and the vault. The file itself isn't changed, and the photo's faces are found again so people show up in it.
+- **Covers and collages keep heads in.** Album and story covers, collage ideas, collages and story videos now crop around the faces in a photo instead of its middle, so tall photos no longer lose the top of someone's head. Collage ideas also show each photo's whole tile instead of only its top.
+
 ## [1.1.0] - 2026-11-29
 
 ### Clearer photos that take less space

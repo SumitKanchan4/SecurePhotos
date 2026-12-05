@@ -16,6 +16,7 @@ from engine.services.collage_service import (
     determine_collage_taken_at,
     generate_intelligent_collages,
 )
+from engine.services import photo_focus, photo_turn
 from engine.services.ingestion_service import IN_LIBRARY, ingest_single_photo
 from engine.services.media_paths import resolve_stored_path, unique_path
 
@@ -67,7 +68,7 @@ async def render_and_persist_collage(
 ) -> CollageResponse:
     """Core logic to composite a 4K UHD collage, save to settings.collages_dir, and ingest into library."""
     # 1. Fetch source photo paths and taken_at in preserved selection order
-    photo_paths, rows_by_id = await _collage_sources(conn, photo_ids)
+    photo_paths, rows_by_id, drawing = await _collage_sources(conn, photo_ids)
 
     # Extract parsed datetimes for dating determination
     source_dates: List[datetime.datetime] = []
@@ -95,7 +96,7 @@ async def render_and_persist_collage(
 
     # 2. Render 4K UHD composite canvas
     canvas = await asyncio.to_thread(  # H7: 4K render runs off the event loop.
-        render_collage, photo_paths, layout=layout, canvas_width=3840, canvas_height=2160
+        render_collage, photo_paths, layout=layout, canvas_width=3840, canvas_height=2160, **drawing
     )
 
     # 3. Save to dedicated collages directory (data/originals/collages)
@@ -157,25 +158,32 @@ async def render_and_persist_collage(
     )
 
 
-async def _collage_sources(conn, photo_ids: List[int]) -> Tuple[List[Path], Dict[int, Any]]:
-    """The collage's photo files in the order chosen, and their rows (2 to 9 photos, not in Trash)."""
+async def _collage_sources(conn, photo_ids: List[int]) -> Tuple[List[Path], Dict[int, Any], Dict[str, Any]]:
+    """The collage's photo files in the order chosen, their rows (2 to 9 photos, not in Trash), and
+    how to draw each one for ``render_collage``: its turn (T58) and where to crop it (T59)."""
     if len(photo_ids) < 2:
         raise HTTPException(status_code=400, detail="A collage requires at least 2 photos.")
     if len(photo_ids) > 9:
         raise HTTPException(status_code=400, detail="A collage cannot exceed 9 photos.")
     placeholders = ",".join("?" for _ in photo_ids)
-    query = f"SELECT id, filepath, taken_at FROM photos WHERE id IN ({placeholders}) AND trashed_at IS NULL;"
+    query = f"SELECT id, filepath, taken_at, rotation FROM photos WHERE id IN ({placeholders}) AND trashed_at IS NULL;"
     async with conn.execute(query, photo_ids) as cursor:
         rows = await cursor.fetchall()
 
     rows_by_id = {r["id"]: r for r in rows if r["filepath"]}
     # Stored paths are relative to the library folder, not the engine's working folder.
     resolved = {pid: resolve_stored_path(rows_by_id[pid]["filepath"]) for pid in photo_ids if pid in rows_by_id}
-    photo_paths = [path for path in (resolved.get(pid) for pid in photo_ids) if path]
+    used = [(pid, resolved[pid]) for pid in photo_ids if resolved.get(pid)]
+    photo_paths = [path for _pid, path in used]
 
     if len(photo_paths) < 2:
         raise HTTPException(status_code=400, detail="At least 2 valid source photo files on disk are required.")
-    return photo_paths, rows_by_id
+    focus = await photo_focus.focus_points(conn, [pid for pid, _path in used])
+    drawing = {
+        "turns": [photo_turn.normalize(rows_by_id[pid]["rotation"]) for pid, _path in used],
+        "focus": [focus.get(pid) for pid, _path in used],
+    }
+    return photo_paths, rows_by_id, drawing
 
 
 def _preview_jpeg(canvas) -> bytes:
@@ -191,10 +199,12 @@ async def preview_collage(payload: CollagePreviewRequest) -> Response:
     is written to disk or added to the library."""
     conn = await get_db_connection()
     try:
-        photo_paths, _ = await _collage_sources(conn, payload.photo_ids)
+        photo_paths, _, drawing = await _collage_sources(conn, payload.photo_ids)
     finally:
         await conn.close()
-    canvas = await asyncio.to_thread(render_collage, photo_paths, layout=payload.layout, canvas_width=3840, canvas_height=2160)
+    canvas = await asyncio.to_thread(
+        render_collage, photo_paths, layout=payload.layout, canvas_width=3840, canvas_height=2160, **drawing
+    )
     data = await asyncio.to_thread(_preview_jpeg, canvas)
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 

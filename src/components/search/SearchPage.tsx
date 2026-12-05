@@ -12,6 +12,8 @@ import { apiFetch, getThumbnailUrl } from "../../services/api";
 import { PhotoTimeline } from "../photos/PhotoTimeline";
 import { Face } from "../people/PeopleOverview";
 import { quickSearches, resultsLabel, toTimeline } from "./searchFormat";
+import { usePhotoFocus } from "../../hooks/usePhotoFocus";
+import { focusStyle } from "../../utils/photoFocus";
 
 const PAGE = 200;
 const MAX_RESULTS = 2000;
@@ -81,11 +83,12 @@ const PeopleRow: React.FC<{ people: PersonChip[]; onOpen: (id: number) => void; 
 const AlbumsRow: React.FC<{ albums: AlbumChip[]; onOpen: (id: number) => void; onSeeAll?: () => void }> = ({ albums, onOpen, onSeeAll }) => {
   const [ref, fit] = useFitCount(220, 10);
   const { shown, more } = fitRow(albums, fit);
+  const focusPoints = usePhotoFocus(); // T59
   return (
     <div ref={ref} className="search-albums">
       {shown.map((a) => (
         <button key={a.id} type="button" className="search-album" onClick={() => onOpen(a.id)}>
-          <span className="search-album-cover">{a.cover_photo_id ? <img src={getThumbnailUrl(a.cover_photo_id)} alt="" loading="lazy" draggable={false} /> : null}</span>
+          <span className="search-album-cover">{a.cover_photo_id ? <img src={getThumbnailUrl(a.cover_photo_id)} alt="" loading="lazy" draggable={false} style={focusStyle(focusPoints, a.cover_photo_id)} /> : null}</span>
           <span className="search-album-text">
             <span className="alb-cover-name">{a.name}</span>
             <span className="dash-muted">{a.count === 1 ? "1 photo" : `${a.count.toLocaleString()} photos`}</span>
@@ -145,6 +148,18 @@ export const SearchPage: React.FC<SearchPageProps> = ({ onOpenPhoto, onToggleFav
         ),
       )
       .catch(() => {});
+  }, []);
+
+  // T58: a photo turned from here (in the viewer) is a quarter turn: its width and height swap.
+  useEffect(() => {
+    const onPhotosChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ action?: string; photoIds?: number[] }>).detail;
+      if (detail?.action !== "turned" || !detail.photoIds?.length) return;
+      const turned = new Set(detail.photoIds);
+      setResults((r) => r && { ...r, photos: r.photos.map((p) => (turned.has(p.id) ? { ...p, width: p.height, height: p.width } : p)) });
+    };
+    window.addEventListener("photos-changed", onPhotosChanged);
+    return () => window.removeEventListener("photos-changed", onPhotosChanged);
   }, []);
 
   // Search as you type (after a short pause), loading every match in pages.

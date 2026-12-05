@@ -30,6 +30,8 @@ import {
   videoLength,
   visibleRange,
 } from "../../utils/photoTimeline";
+import { usePhotoFocus } from "../../hooks/usePhotoFocus";
+import { focusPosition } from "../../utils/photoFocus";
 
 /** The five after-import steps as icons, in order (owner: icons, not words). */
 const STEP_ICONS: LucideIcon[] = [ScanText, ScanFace, History, Copy, Sparkles];
@@ -104,13 +106,15 @@ interface TileProps {
   selectable: boolean;
   isVault: boolean;
   processing: boolean;
+  /** T59: where to aim when the tile crops the photo (very tall or wide photos). */
+  objectPosition: string;
   onActivate: (index: number, photo: TimelinePhoto, event: React.MouseEvent | React.KeyboardEvent) => void;
   onToggleSelect: (id: number) => void;
   onToggleFavorite?: (id: number) => void;
 }
 
 const Tile: React.FC<TileProps> = React.memo(
-  ({ photo, index, left, width, height, isSelected, selectionMode, selectable, isVault, processing, onActivate, onToggleSelect, onToggleFavorite }) => {
+  ({ photo, index, left, width, height, isSelected, selectionMode, selectable, isVault, processing, objectPosition, onActivate, onToggleSelect, onToggleFavorite }) => {
     const [loaded, setLoaded] = useState(false);
     const improvedKinds = photo.is_ai && !photo.is_video ? (photo.ai_kinds?.length ? photo.ai_kinds : ["improved"]) : [];
     const improvedTitle = `${improvedLabel(photo.ai_kinds?.join(","))}. The original is kept: open the photo to compare.`;
@@ -143,7 +147,7 @@ const Tile: React.FC<TileProps> = React.memo(
             decoding="async"
             draggable={false}
             onLoad={() => setLoaded(true)}
-            style={{ opacity: loaded ? 1 : 0 }}
+            style={{ opacity: loaded ? 1 : 0, objectPosition }}
           />
           {/* Owner feedback 2026-11-18: tags at the bottom left, translucent black with neon text.
               Photos: one icon per fix on an improved copy, and "8K" once enhanced (both when both).
@@ -290,6 +294,7 @@ export const PhotoTimeline: React.FC<PhotoTimelineProps> = ({
 }) => {
   const selectable = allowSelection;
   const { selectedPhotoIds, togglePhotoSelection, gridDensity, showToast } = useAppStore();
+  const focusPoints = usePhotoFocus();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -420,6 +425,7 @@ export const PhotoTimeline: React.FC<PhotoTimelineProps> = ({
                       selectable={selectable}
                       isVault={vault}
                       processing={isVideoProcessing(p, activeVideoId)}
+                      objectPosition={focusPosition(focusPoints, vault ? null : p.id)}
                       onActivate={handleActivate}
                       onToggleSelect={togglePhotoSelection}
                       onToggleFavorite={onToggleFavorite}

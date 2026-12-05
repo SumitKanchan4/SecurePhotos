@@ -26,13 +26,13 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 from engine.config import settings
 from engine.database import get_db_connection
-from engine.services import cpu_budget
+from engine.services import cpu_budget, photo_focus, photo_turn
 from engine.services.media_paths import resolve_stored_path, to_db_path
 from engine.services.music_service import get_track_for_mood
 from engine.services.video_runtime import get_ffmpeg_path
@@ -70,12 +70,16 @@ def video_length(photos: int, seconds: float) -> float:
     return photos * seconds + FADE
 
 
-def compose_frame(source: Path, dest: Path) -> None:
-    """Lays a photo out on a FRAME_W x FRAME_H frame and saves it as a JPEG."""
+def compose_frame(source: Path, dest: Path, turn: int = 0, focus: Optional[Tuple[float, float]] = None) -> None:
+    """Lays a photo out on a FRAME_W x FRAME_H frame and saves it as a JPEG.
+
+    ``turn`` is the owner's turn (T58) when ``source`` is the photo's own file; ``focus`` (T59) is
+    where a wide photo is cut to fill the frame, so heads stay in.
+    """
     with Image.open(source) as raw:
-        img = ImageOps.exif_transpose(raw).convert("RGB")
+        img = photo_turn.upright(raw, turn).convert("RGB")
     if img.width / max(img.height, 1) >= FILL_ASPECT:
-        frame = ImageOps.fit(img, (FRAME_W, FRAME_H), Image.Resampling.LANCZOS)
+        frame = ImageOps.fit(img, (FRAME_W, FRAME_H), Image.Resampling.LANCZOS, centering=photo_focus.centering(focus))
     else:
         # Blurred background made small first: the same look, many times faster.
         small = ImageOps.fit(img, (FRAME_W // 8, FRAME_H // 8), Image.Resampling.BILINEAR)
@@ -151,13 +155,16 @@ async def _story_inputs(story_id: int) -> Optional[Dict[str, Any]]:
         if not story:
             return None
         async with conn.execute(
-            f"""SELECT p.id, p.filepath, p.preview_path, p.thumbnail_path, p.mime_type
+            f"""SELECT p.id, p.filepath, p.preview_path, p.thumbnail_path, p.mime_type, p.rotation
                 FROM story_items si JOIN photos p ON p.id = si.photo_id
                 WHERE si.story_id = ? AND {_SHOWN}
                 ORDER BY si.sort_order LIMIT ?;""",
             (story_id, MAX_PHOTOS),
         ) as cur:
             photos = [dict(r) for r in await cur.fetchall()]
+        focus = await photo_focus.focus_points(conn, [p["id"] for p in photos])
+        for p in photos:
+            p["focus"] = focus.get(p["id"])
     finally:
         await conn.close()
     return {"title": story["title"], "mood": story["vibe_mood"] or "acoustic", "kept": story["rendered_video_path"], "photos": photos}
@@ -178,9 +185,10 @@ def _source_picture(photo: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
-def _video_name(story_id: int, photo_ids: List[int], mood: str) -> str:
+def _video_name(story_id: int, photo_ids: List[Any], mood: str) -> str:
     """Named after what it shows. The song isn't part of it: like the player, a video takes one
-    of the mood's songs at random, and keeps it."""
+    of the mood's songs at random, and keeps it. A turned photo (T58) is named with its turn
+    (see :func:`_usable_pictures`), so turning it makes the video again."""
     digest = hashlib.sha256(json.dumps([photo_ids, mood, RENDER_VERSION]).encode()).hexdigest()[:12]
     return f"story_{story_id}_{digest}.mp4"
 
@@ -204,17 +212,33 @@ async def ready_video(story_id: int) -> Optional[Path]:
     if path is None or not path.exists():
         return None
     used = await asyncio.to_thread(_usable_pictures, inputs["photos"])
-    expected = _video_name(story_id, [pid for pid, _ in used], inputs["mood"])
+    expected = _video_name(story_id, [u["key"] for u in used], inputs["mood"])
     return path if path.name == expected else None
 
 
-def _usable_pictures(photos: List[Dict[str, Any]]) -> List[tuple]:
-    """(photo id, picture) for each of the story's photos whose picture is on this computer.
+def _usable_pictures(photos: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """How to draw each of the story's photos whose picture is on this computer.
+
+    Each has ``key`` (what the video is named after: the photo id, with its turn if it has one),
+    ``source`` (the picture), ``turn`` (the owner's turn to apply: only when the picture is the
+    photo's own file, since its preview and thumbnail are already turned) and ``focus``.
 
     The video is named after these, so one made while a file was missing (an unplugged drive)
     is made again once it is back."""
-    found = [(p["id"], _source_picture(p)) for p in photos]
-    return [(pid, path) for pid, path in found if path is not None]
+    used = []
+    for p in photos:
+        source = _source_picture(p)
+        if source is None:
+            continue
+        turn = photo_turn.normalize(p.get("rotation"))
+        own_file = resolve_stored_path(p["filepath"]) if p.get("filepath") else None
+        used.append({
+            "key": f"{p['id']}r{turn}" if turn else p["id"],
+            "source": source,
+            "turn": turn if own_file is not None and source == own_file else 0,
+            "focus": p.get("focus"),
+        })
+    return used
 
 
 async def start_video(story_id: int) -> Optional[Dict[str, Any]]:
@@ -247,16 +271,16 @@ async def _make_video(story_id: int, inputs: Dict[str, Any]) -> None:
         if not sources:
             raise RuntimeError("The story's photos aren't on this computer.")
         seconds = seconds_for(inputs["mood"])
-        name = _video_name(story_id, [pid for pid, _ in sources], inputs["mood"])
+        name = _video_name(story_id, [u["key"] for u in sources], inputs["mood"])
         dest = _exports_dir() / name
 
         async with cpu_budget.heavy(cpu_budget.USER, f"Story video {story_id}"):
             job["state"] = "making"
             work.mkdir(parents=True, exist_ok=True)
             frames = []
-            for i, (_pid, source) in enumerate(sources):
+            for i, used in enumerate(sources):
                 frame = work / f"{i:03d}.jpg"
-                await asyncio.to_thread(compose_frame, source, frame)
+                await asyncio.to_thread(compose_frame, used["source"], frame, used["turn"], used["focus"])
                 frames.append(frame)
                 job["progress"] = 0.1 * (i + 1) / len(sources)
             temp_out = work / "story.mp4"

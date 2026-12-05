@@ -23,6 +23,7 @@ import {
   Unlock,
   Pin,
   Play,
+  RotateCw,
   Volume2,
   Volume1,
   VolumeX,
@@ -33,7 +34,7 @@ import {
 import { PhotoItem, OptimizationProgress, PhotoContext } from "../types";
 import type { EnlargeMade } from "./activity/activityFormat";
 import { useAppStore } from "../store/useAppStore";
-import { apiFetch, getApiUrl, getThumbnailUrl } from "../services/api";
+import { apiFetch, getApiUrl, getThumbnailUrl, notePhotoTurned, withTurnMark } from "../services/api";
 import {
   filmstripRange,
   formatTakenLine,
@@ -152,17 +153,20 @@ export const Lightbox: React.FC<LightboxProps> = ({
   const sizeVersion = currentPhoto ? sizeVersions[currentPhoto.id] ?? 0 : 0;
   const previewUrl = isVaultItem
     ? vaultStreamUrl
-    : getApiUrl(`/api/photos/${currentPhoto?.id}/preview${sizeVersion > 0 ? `?rev=${sizeVersion}` : ""}`);
+    : withTurnMark(getApiUrl(`/api/photos/${currentPhoto?.id}/preview${sizeVersion > 0 ? `?rev=${sizeVersion}` : ""}`), currentPhoto?.id ?? 0);
   // (`s` is the session-retry mark, see mediaSession.withRetryMark: a different name here.)
   const originalUrl = isVaultItem
     ? vaultStreamUrl
-    : getApiUrl(`/api/photos/${currentPhoto?.id}/original${videoVersion > 0 || sizeVersion > 0 ? `?v=${videoVersion}&rev=${sizeVersion}` : ""}`);
+    : withTurnMark(
+        getApiUrl(`/api/photos/${currentPhoto?.id}/original${videoVersion > 0 || sizeVersion > 0 ? `?v=${videoVersion}&rev=${sizeVersion}` : ""}`),
+        currentPhoto?.id ?? 0,
+      );
   const videoStreamUrl = isVaultItem
     ? vaultStreamUrl
     : getApiUrl(`/api/videos/${currentPhoto?.id}/stream${videoVersion > 0 ? `?v=${videoVersion}` : ""}`);
-  const thumbnailUrl = isVaultItem 
-    ? getApiUrl(`/api/vault/thumbnail/${currentPhoto?.id}`) 
-    : getApiUrl(`/api/photos/${currentPhoto?.id}/thumbnail`);
+  const thumbnailUrl = isVaultItem
+    ? getApiUrl(`/api/vault/thumbnail/${currentPhoto?.id}`)
+    : withTurnMark(getApiUrl(`/api/photos/${currentPhoto?.id}/thumbnail`), currentPhoto?.id ?? 0);
 
   // T44: the stage (measured; the window as a stand-in before the first measure) and the photo's
   // size (from the library, else from the loaded image, else the stage's shape).
@@ -222,7 +226,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
         if (!next || next.is_encrypted || next.mime_type?.startsWith("video/")) continue;
         const img = new Image();
         img.decoding = "async";
-        img.src = getApiUrl(`/api/photos/${next.id}/preview`);
+        img.src = withTurnMark(getApiUrl(`/api/photos/${next.id}/preview`), next.id);
       }
     }, 150);
     return () => clearTimeout(timer);
@@ -331,6 +335,34 @@ export const Lightbox: React.FC<LightboxProps> = ({
     }
   };
 
+  // T58 (owner, 2026-12-05): turn a sideways photo by hand. The turn is remembered in the library
+  // (the file isn't changed); the viewer, the grid and every other screen show it turned.
+  const [turnBusy, setTurnBusy] = useState(false);
+  const canTurn = Boolean(currentPhoto && !isVideo && !isVaultItem);
+  const turnPhoto = async (direction: "left" | "right") => {
+    if (!currentPhoto || !canTurn || turnBusy) return;
+    const photoId = currentPhoto.id;
+    setTurnBusy(true);
+    try {
+      const res = await apiFetch(`/api/photos/${photoId}/turn`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ direction }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "");
+      notePhotoTurned(photoId);
+      sizeChanged(photoId, { width: data.width, height: data.height }, { w: data.width, h: data.height });
+      if (currentPhotoIdRef.current === photoId) setView(FIT_VIEW);
+      onLibraryChanged?.();
+      window.dispatchEvent(new CustomEvent("photos-changed", { detail: { action: "turned", photoIds: [photoId] } }));
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : "The photo couldn't be turned. Please try again.", "warning");
+    } finally {
+      setTurnBusy(false);
+    }
+  };
+
   // Keyboard navigation shortcuts. The listener is added once while the viewer is open and
   // always calls the latest handler: re-adding it on every render meant a key that caused a
   // re-render mid-event (Escape also clears the selection) never reached the viewer.
@@ -344,6 +376,10 @@ export const Lightbox: React.FC<LightboxProps> = ({
     if (e.key === "Escape") {
       if (isDownloadMenuOpen) setIsDownloadMenuOpen(false);
       else onClose();
+    } else if ((e.key === "r" || e.key === "R") && (e.ctrlKey || e.metaKey)) {
+      // T58: Ctrl+R turns right, like Windows Photos (and never reloads the app); Ctrl+Shift+R left.
+      e.preventDefault();
+      void turnPhoto(e.shiftKey ? "left" : "right");
     } else if (!isVideo && (e.key === "+" || e.key === "=")) {
       zoomBy(ZOOM_STEP);
     } else if (!isVideo && e.key === "-") {
@@ -752,6 +788,19 @@ export const Lightbox: React.FC<LightboxProps> = ({
             </div>
           )}
 
+          {canTurn && (
+            <button
+              type="button"
+              className="viewer-icon-btn"
+              aria-label="Turn right"
+              title="Turn right (Ctrl+R)"
+              disabled={turnBusy}
+              onClick={() => void turnPhoto("right")}
+            >
+              {turnBusy ? <Loader2 size={17} className="spin" /> : <RotateCw size={17} />}
+            </button>
+          )}
+
           {isDocumentView ? (
             <button
               type="button"
@@ -782,7 +831,7 @@ export const Lightbox: React.FC<LightboxProps> = ({
             </button>
           )}
 
-          {!isDocumentView && !isVideo && <ImproveMenu old={old} />}
+          {!isDocumentView && !isVideo && <ImproveMenu old={old} onTurn={canTurn ? (direction) => void turnPhoto(direction) : undefined} turnBusy={turnBusy} />}
           {isVideo && !isVaultItem && (
             <VideoImproveMenu width={currentPhoto.width} height={currentPhoto.height} busy={isEnhancing4K} onImprove={(target) => void handleEnhanceVideo(target)} />
           )}

@@ -12,6 +12,7 @@ from engine.database import get_db_connection
 from engine.config import settings, resolve_media_path
 from engine.services.after_import import PREPARING, PREPARING_STEP
 from engine.services.photo_versions import pair_order, stack_top, with_versions
+from engine.services import photo_turn
 from engine.services.ingestion_service import ingest_single_photo
 
 logger = logging.getLogger("securephotos.api.photos")
@@ -47,6 +48,7 @@ class PhotoResponse(BaseModel):
     preview_path: Optional[str] = None
     derived_from_id: Optional[int] = None  # H10: set on an improved copy (points to the original).
     ai_kind: Optional[str] = None          # H10: 'colour', 'fade', 'faces', 'scratches' (comma-joined).
+    rotation: int = 0                      # T58: the owner's turn, degrees clockwise.
 
 
 _PHOTO_COLUMNS = """
@@ -55,7 +57,7 @@ _PHOTO_COLUMNS = """
     latitude, longitude, iso, aperture, shutter_speed, focal_length,
     is_favorite, is_encrypted,
     is_optimized, is_enhanced, caption, thumbnail_path, preview_path,
-    derived_from_id, ai_kind
+    derived_from_id, ai_kind, rotation
 """
 
 
@@ -88,6 +90,7 @@ def _photo_from_row(row) -> "PhotoResponse":
         preview_path=row["preview_path"],
         derived_from_id=row["derived_from_id"],
         ai_kind=row["ai_kind"],
+        rotation=photo_turn.normalize(row["rotation"]),
     )
 
 
@@ -499,12 +502,12 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
             conn = await get_db_connection()
             try:
                 await conn.execute(
-                    """
+                    f"""
                     UPDATE photos
                     SET filepath = ?, filename = ?, mime_type = ?,
                         original_file_size = COALESCE(original_file_size, file_size),
                         original_file_hash = COALESCE(original_file_hash, file_hash),
-                        file_hash = ?, file_size = ?, width = ?, height = ?,
+                        file_hash = ?, file_size = ?, {photo_turn.SHOWN_SIZE_SQL},
                         is_optimized = 1, is_enhanced = 1, preview_path = NULL, size_ai = ?
                     WHERE id = ?;
                     """,
@@ -514,8 +517,8 @@ async def _enhance_one(row, source, cpu_budget, enhancement_service, calculate_f
                         result.mime_type,
                         new_hash,
                         result.size,
-                        result.width,
-                        result.height,
+                        # T58: the size as shown, if the owner turned the photo.
+                        *photo_turn.shown_size_params(result.width, result.height),
                         1 if getattr(result, "ai", False) else 0,  # T47
                         photo_id,
                     ),
@@ -914,7 +917,7 @@ async def get_photo_thumbnail(photo_id: int):
     conn = await get_db_connection()
     try:
         async with conn.execute(
-            "SELECT filepath, file_hash, thumbnail_path, mime_type, is_encrypted FROM photos WHERE id = ?;", (photo_id,)
+            "SELECT filepath, file_hash, thumbnail_path, mime_type, is_encrypted, rotation FROM photos WHERE id = ?;", (photo_id,)
         ) as cursor:
             row = await cursor.fetchone()
     finally:
@@ -941,7 +944,7 @@ async def get_photo_thumbnail(photo_id: int):
             else:
                 from engine.services.thumbnail_service import generate_micro_thumbnail
                 thumb_path, _, _ = await asyncio.to_thread(  # H7
-                    generate_micro_thumbnail, src_path, file_hash=row["file_hash"], size=1024
+                    generate_micro_thumbnail, src_path, file_hash=row["file_hash"], size=1024, turn=row["rotation"]
                 )
 
     if not thumb_path.exists() or thumb_path.stat().st_size == 0:
@@ -957,10 +960,13 @@ async def get_photo_thumbnail(photo_id: int):
 _preview_locks: Dict[int, asyncio.Lock] = {}
 
 
-async def ensure_display_preview(photo_id: int, stored_path: Optional[str], file_hash: Optional[str]) -> Optional[Path]:
+async def ensure_display_preview(
+    photo_id: int, stored_path: Optional[str], file_hash: Optional[str], turn: int = 0
+) -> Optional[Path]:
     """The photo's 2560 px viewer preview, made and recorded on first use. None: show the photo itself.
 
-    Never for vault photos (callers check), never changes the photo.
+    Never for vault photos (callers check), never changes the photo. ``turn`` is the owner's turn
+    (T58): a turned photo always gets one, and it is recorded only while the photo still has it.
     """
     from engine.services import display_preview
     from engine.services.media_paths import resolve_stored_path, to_db_path
@@ -968,11 +974,12 @@ async def ensure_display_preview(photo_id: int, stored_path: Optional[str], file
     source = resolve_stored_path(stored_path) if stored_path else None
     if source is None or not source.exists():
         return None
-    dest = display_preview.preview_path_for(settings.previews_dir, photo_id, file_hash)
+    turn = photo_turn.normalize(turn)
+    dest = display_preview.preview_path_for(settings.previews_dir, photo_id, file_hash, turn)
     lock = _preview_locks.setdefault(photo_id, asyncio.Lock())
     async with lock:
         try:
-            if not dest.exists() and not await asyncio.to_thread(display_preview.make_preview, source, dest):
+            if not dest.exists() and not await asyncio.to_thread(display_preview.make_preview, source, dest, turn):
                 return None
         except Exception as err:
             logger.warning("Couldn't make a preview for photo %s: %s", photo_id, err)
@@ -981,10 +988,11 @@ async def ensure_display_preview(photo_id: int, stored_path: Optional[str], file
             _preview_locks.pop(photo_id, None)
     conn = await get_db_connection()
     try:
-        # Only if the photo is still the same file and still outside the vault.
+        # Only if the photo is still the same file, with the same turn, and still outside the vault.
         await conn.execute(
-            "UPDATE photos SET preview_path = ? WHERE id = ? AND is_encrypted = 0 AND COALESCE(file_hash, '') = COALESCE(?, '');",
-            (to_db_path(dest), photo_id, file_hash),
+            "UPDATE photos SET preview_path = ? WHERE id = ? AND is_encrypted = 0 AND COALESCE(file_hash, '') = COALESCE(?, '') "
+            "AND COALESCE(rotation, 0) = ?;",
+            (to_db_path(dest), photo_id, file_hash, turn),
         )
         await conn.commit()
     finally:
@@ -1002,7 +1010,7 @@ async def get_photo_preview(photo_id: int, request: Request):
     conn = await get_db_connection()
     try:
         async with conn.execute(
-            "SELECT preview_path, filepath, mime_type, is_encrypted, file_hash FROM photos WHERE id = ?;", (photo_id,)
+            "SELECT preview_path, filepath, mime_type, is_encrypted, file_hash, rotation FROM photos WHERE id = ?;", (photo_id,)
         ) as cursor:
             row = await cursor.fetchone()
     finally:
@@ -1024,7 +1032,7 @@ async def get_photo_preview(photo_id: int, request: Request):
 
     if not preview_file and (row["mime_type"] or "").startswith("image/"):
         # A8: a 2560 px preview, made once, instead of decoding the 8K photo on every view.
-        preview_file = await ensure_display_preview(photo_id, row["filepath"], row["file_hash"])
+        preview_file = await ensure_display_preview(photo_id, row["filepath"], row["file_hash"], row["rotation"])
 
     if not preview_file:
         preview_file = resolve_media_path(row["filepath"])
@@ -1042,16 +1050,18 @@ async def get_photo_preview(photo_id: int, request: Request):
     else:
         mime = row["mime_type"] or "image/jpeg"
 
-    return _checked_file(request, preview_file, mime, row["file_hash"], "p")
+    return _checked_file(request, preview_file, mime, row["file_hash"], "p", row["rotation"])
 
 
-def _checked_file(request: Request, path: Path, mime: str, file_hash: Optional[str], kind: str) -> Response:
+def _checked_file(request: Request, path: Path, mime: str, file_hash: Optional[str], kind: str, turn: object = 0) -> Response:
     """The viewer's image, which the browser keeps but checks each time (T47): a size change or the
-    AI enlarging queue writes a new file for the same address. Unchanged (same file hash) answers
-    304 at once, without the file."""
+    AI enlarging queue writes a new file for the same address, and a turn (T58) a new picture.
+    Unchanged (same file hash and turn) answers 304 at once, without the file."""
     headers = {"Cache-Control": "no-cache"}
     if file_hash:
-        etag = f'"{file_hash[:32]}-{kind}"'
+        t = photo_turn.normalize(turn)
+        turn_tag = f"-r{t}" if t else ""
+        etag = f'"{file_hash[:32]}-{kind}{turn_tag}"'
         headers["ETag"] = etag
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
@@ -1063,7 +1073,9 @@ async def get_photo_original(photo_id: int, request: Request):
     """Streams the pristine, unenhanced original photo for Before/After comparison."""
     conn = await get_db_connection()
     try:
-        async with conn.execute("SELECT filepath, mime_type, is_encrypted, file_hash FROM photos WHERE id = ?;", (photo_id,)) as cursor:
+        async with conn.execute(
+            "SELECT filepath, mime_type, is_encrypted, file_hash, rotation FROM photos WHERE id = ?;", (photo_id,)
+        ) as cursor:
             row = await cursor.fetchone()
     finally:
         await conn.close()
@@ -1078,7 +1090,36 @@ async def get_photo_original(photo_id: int, request: Request):
     if not src_file.exists():
         raise HTTPException(status_code=404, detail="Original photo file missing on disk")
 
-    return _checked_file(request, src_file, row["mime_type"] or "image/jpeg", row["file_hash"], "o")
+    turn = photo_turn.normalize(row["rotation"])
+    if turn and (row["mime_type"] or "").startswith("image/"):
+        # T58: the file itself isn't turned; zooming into a turned photo shows a turned copy.
+        turned_full = await _turned_full_copy(photo_id, src_file, row["file_hash"], turn)
+        if turned_full is not None:
+            return _checked_file(request, turned_full, "image/jpeg", row["file_hash"], "o", turn)
+    return _checked_file(request, src_file, row["mime_type"] or "image/jpeg", row["file_hash"], "o", turn)
+
+
+async def _turned_full_copy(photo_id: int, source: Path, file_hash: Optional[str], turn: int) -> Optional[Path]:
+    """The full-size turned copy of a turned photo (T58), made once next to its preview.
+
+    None if it can't be made (the caller then shows the file as it is).
+    """
+    from engine.services import display_preview
+
+    dest = display_preview.full_path_for(display_preview.preview_path_for(settings.previews_dir, photo_id, file_hash, turn))
+    if dest.exists():
+        return dest
+    lock = _preview_locks.setdefault(-photo_id, asyncio.Lock())  # Its own lock: not the preview's.
+    async with lock:
+        try:
+            if not dest.exists():
+                await asyncio.to_thread(display_preview.make_turned_full, source, dest, turn)  # H7
+        except Exception as err:
+            logger.warning("Couldn't make the turned full-size copy of photo %s: %s", photo_id, err)
+            return None
+        finally:
+            _preview_locks.pop(-photo_id, None)
+    return dest
 
 
 # T28: the long edge of a print-ready copy (8K: 7680 px, about 65 x 43 cm at 300 DPI).
@@ -1121,7 +1162,7 @@ async def download_photo(photo_id: int, mode: str = Query("original", pattern="^
     conn = await get_db_connection()
     try:
         async with conn.execute(
-            "SELECT filepath, mime_type, is_encrypted, filename FROM photos WHERE id = ?;",
+            "SELECT filepath, mime_type, is_encrypted, filename, file_hash, rotation FROM photos WHERE id = ?;",
             (photo_id,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -1137,11 +1178,12 @@ async def download_photo(photo_id: int, mode: str = Query("original", pattern="^
     src_file = resolve_media_path(row["filepath"])
     if not src_file.exists():
         raise HTTPException(status_code=404, detail="Photo file missing on disk")
+    turn = photo_turn.normalize(row["rotation"])
 
     if mode == "studio_print":
         import os
         import time as _time
-        from PIL import Image, ImageOps
+        from PIL import Image
         from starlette.background import BackgroundTask
 
         from engine.services import cpu_budget
@@ -1164,7 +1206,7 @@ async def download_photo(photo_id: int, mode: str = Query("original", pattern="^
         def _write_studio_print() -> None:  # H7: image work runs off the event loop.
             with Image.open(src_file) as img:
                 exif = img.getexif()
-                img = ImageOps.exif_transpose(img)
+                img = photo_turn.upright(img, turn)  # T58: the owner's turn too.
                 img = img.convert("RGB")
             if 0x0112 in exif:
                 exif[0x0112] = 1  # The pixels are upright now.
@@ -1202,6 +1244,18 @@ async def download_photo(photo_id: int, mode: str = Query("original", pattern="^
             },
             background=BackgroundTask(cleanup_temp),
         )
+
+    if turn and (row["mime_type"] or "").startswith("image/"):
+        # T58: a turned photo downloads turned (the library's file itself isn't).
+        turned_full = await _turned_full_copy(photo_id, src_file, row["file_hash"], turn)
+        if turned_full is not None:
+            dl_filename = f"{Path(row['filename'] or src_file.name).stem}.jpg"
+            return FileResponse(
+                str(turned_full),
+                media_type="image/jpeg",
+                filename=dl_filename,
+                headers={"Content-Disposition": f'attachment; filename="{dl_filename}"'},
+            )
 
     mime = row["mime_type"] or "image/jpeg"
     dl_filename = row["filename"] or src_file.name
@@ -1274,6 +1328,65 @@ async def get_neural_preview(photo_id: int):
         media_type="image/webp",
         headers={"Cache-Control": "public, max-age=86400"}
     )
+
+
+class TurnRequest(BaseModel):
+    """T58: a quarter turn, "right" (clockwise) or "left"."""
+    direction: Literal["left", "right"]
+
+
+class BatchTurnRequest(BaseModel):
+    photo_ids: List[int]
+    direction: Literal["left", "right"]
+
+
+# Why a photo can't be turned, in the owner's words.
+_TURN_REFUSALS = {
+    "video": (400, "Videos can't be turned."),
+    "vault": (403, "Photos in the vault can't be turned."),
+    "trash": (400, "This photo is in Trash. Restore it first."),
+    "missing": (404, "This photo's file isn't on this computer."),
+    "busy": (409, "This photo was just turned. Try again."),
+}
+
+
+@router.post("/{photo_id}/turn", status_code=status.HTTP_200_OK)
+async def turn_photo(photo_id: int, payload: TurnRequest) -> Dict[str, Any]:
+    """Turns a photo a quarter and remembers it (T58); the library's file isn't changed."""
+    from engine.services import turn_service
+
+    try:
+        result = await turn_service.turn_photo(photo_id, payload.direction)
+    except turn_service.TurnRefused as refused:
+        code, message = _TURN_REFUSALS.get(refused.reason, (400, "This photo can't be turned."))
+        raise HTTPException(status_code=code, detail=message)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return result
+
+
+@router.post("/batch-turn", status_code=status.HTTP_200_OK)
+async def turn_photos(payload: BatchTurnRequest) -> Dict[str, Any]:
+    """Turns several photos a quarter (T58); those that can't be turned are counted as skipped."""
+    from engine.services import turn_service
+
+    return await turn_service.turn_photos(payload.photo_ids[:1000], payload.direction)
+
+
+@router.get("/focus", status_code=status.HTTP_200_OK)
+async def photo_focus_points() -> Dict[str, Any]:
+    """Where to aim when each photo with faces is cropped (T59): ``[[id, x, y], ...]``, 0 to 1.
+
+    Photos without faces aren't listed; the app then leans the crop a little to the top.
+    """
+    from engine.services import photo_focus
+
+    conn = await get_db_connection()
+    try:
+        points = await photo_focus.focus_points(conn)
+    finally:
+        await conn.close()
+    return {"points": [[pid, round(x, 3), round(y, 3)] for pid, (x, y) in points.items()]}
 
 
 @router.post("/{photo_id}/toggle-favorite", status_code=status.HTTP_200_OK)

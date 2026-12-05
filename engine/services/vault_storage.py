@@ -33,6 +33,7 @@ from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 import aiosqlite
 
 from engine.config import settings
+from engine.services import photo_turn
 from engine.services.media_paths import ENC_SUFFIX, resolve_stored_path, to_db_path
 from engine.services.media_paths import unique_path as _unique_path
 from engine.services.work_queues import vault_files
@@ -472,16 +473,17 @@ async def enhance_vault_photo(
         return False
 
     await conn.execute(
-        """
+        f"""
         UPDATE photos
         SET filepath = ?, filename = ?, mime_type = 'image/avif',
             original_file_size = COALESCE(original_file_size, file_size),
             original_file_hash = COALESCE(original_file_hash, file_hash),
-            file_hash = ?, file_size = ?, width = ?, height = ?,
+            file_hash = ?, file_size = ?, {photo_turn.SHOWN_SIZE_SQL},
             is_optimized = 1, is_enhanced = 1
         WHERE id = ? AND is_encrypted = 1;
         """,
-        (to_db_path(new_enc), new_plain_name, expected, len(avif), width, height, photo_id),
+        # T58: the size as shown, if the owner turned the photo.
+        (to_db_path(new_enc), new_plain_name, expected, len(avif), *photo_turn.shown_size_params(width, height), photo_id),
     )
     await conn.commit()
     _safe_unlink(old_enc)

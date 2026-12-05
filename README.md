@@ -79,6 +79,7 @@ SecurePhotos runs on 64-bit Windows 10 and 11. It works on an ordinary computer;
 | Esc | Close the current menu or dialog, then clear the selection | Anywhere |
 | ← / → (or K / J) | Previous or next photo | Photo viewer |
 | + / − / 0 | Zoom in, zoom out, back to fit | Photo viewer |
+| Ctrl + R / Ctrl + Shift + R | Turn the photo right / left (remembered) | Photo viewer |
 | F | Add to or remove from favourites | Photo viewer |
 | I | Show or hide the photo's details | Photo viewer |
 | Delete | Move to Trash | Photo viewer |

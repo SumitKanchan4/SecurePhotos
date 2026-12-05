@@ -71,13 +71,38 @@ export function getApiRoot(): string {
 }
 
 /**
+ * T58: photos turned during this session. The browser keeps a thumbnail for a week under its
+ * address, so once a photo is turned its addresses carry a mark (a count, so turning back and
+ * forth never brings up an older copy) and every screen fetches the turned picture. The engine
+ * gets a new port each time the app starts, so these addresses don't outlive the session; the
+ * plain address's copy is refreshed as well, in case the same port comes back.
+ */
+const turnMarks = new Map<number, number>();
+let turnCount = 0;
+
+/** Records that a photo was just turned (see {@link withTurnMark}). */
+export function notePhotoTurned(photoId: number): void {
+  turnCount += 1;
+  turnMarks.set(photoId, turnCount);
+  const plain = getApiUrl(`/api/photos/${photoId}/thumbnail?v=3`);
+  void fetch(plain, { cache: "reload", credentials: "include", mode: "no-cors" }).catch(() => {});
+}
+
+/** The address with the photo's turn mark added, when it was turned in this session. */
+export function withTurnMark(url: string, photoId: number): string {
+  const mark = turnMarks.get(photoId);
+  if (!mark) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}t=${mark}`;
+}
+
+/**
  * Returns the media URL for a photo thumbnail.
  */
 export function getThumbnailUrl(photoId: number, isVault = false): string {
   if (isVault) {
     return getApiUrl(`/api/vault/thumbnail/${photoId}`);
   }
-  return getApiUrl(`/api/photos/${photoId}/thumbnail?v=3`);
+  return withTurnMark(getApiUrl(`/api/photos/${photoId}/thumbnail?v=3`), photoId);
 }
 
 /**
@@ -87,7 +112,7 @@ export function getPreviewUrl(photoId: number, isVault = false): string {
   if (isVault) {
     return getApiUrl(`/api/vault/stream/${photoId}`);
   }
-  return getApiUrl(`/api/photos/${photoId}/preview`);
+  return withTurnMark(getApiUrl(`/api/photos/${photoId}/preview`), photoId);
 }
 
 /**

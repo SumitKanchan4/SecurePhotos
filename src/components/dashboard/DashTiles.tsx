@@ -18,10 +18,14 @@ import {
   type OptimizeSummary,
   type WorthJob,
 } from "./dashFormat";
+import { usePhotoFocus } from "../../hooks/usePhotoFocus";
+import { focusStyle } from "../../utils/photoFocus";
 
-const Thumb: React.FC<{ id: number; className?: string }> = ({ id, className }) => (
-  <img className={className} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} />
-);
+/** A cropped photo, aimed at its faces (T59); `focusId` takes another photo's focus (an overlay). */
+const Thumb: React.FC<{ id: number; className?: string; focusId?: number }> = ({ id, className, focusId }) => {
+  const focus = usePhotoFocus();
+  return <img className={className} src={getThumbnailUrl(id)} alt="" loading="lazy" draggable={false} style={focusStyle(focus, focusId ?? id)} />;
+};
 
 export const OnThisDayTile: React.FC<{
   memory: NonNullable<Highlights["on_this_day"]>;
@@ -91,6 +95,7 @@ export const BroughtBackTile: React.FC<{
   onImport?: () => void;
 }> = ({ back, onOpenPhoto, onImport }) => {
   const [split, setSplit] = useState(52);
+  const focusPoints = usePhotoFocus();
   if (!back) {
     return (
       <InviteTile
@@ -110,13 +115,14 @@ export const BroughtBackTile: React.FC<{
       </div>
       {back.before_id != null ? (
         <div className="dash-compare">
-          <Thumb id={back.before_id} className="dash-compare-img" />
+          {/* Both layers are cropped the same way, so the line compares the same spot. */}
+          <Thumb id={back.before_id} className="dash-compare-img" focusId={back.after_id} />
           <img
             className="dash-compare-img"
             src={getThumbnailUrl(back.after_id)}
             alt=""
             draggable={false}
-            style={{ clipPath: `inset(0 0 0 ${split}%)` }}
+            style={{ ...focusStyle(focusPoints, back.after_id), clipPath: `inset(0 0 0 ${split}%)` }}
           />
           <span className="dash-compare-line" style={{ left: `${split}%` }} aria-hidden="true">
             <span className="dash-compare-knob">
