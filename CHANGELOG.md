@@ -19,6 +19,10 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **"Moments with {name}" collages show the person clearly:** up to 4 photos where their face is big and sharp, from different days, without near-copies.
 - **Stories and collages leave out photos where someone you haven't named, or won't name, is one of the main people.**
 
+### Albums
+- **Adding photos to an album from this computer shows how it's going.** The window closes as soon as you choose the files. The album then shows "Adding 12 of 43", the time left and Stop, and the photos appear one by one. At the end it says what was added, which ones were already in your library, and which files couldn't be read.
+- **Add photos lists your whole library,** not only the newest 500 photos, and an empty library says so instead of "every photo is already in this album".
+
 ## [1.1.0] - 2026-11-29
 
 ### Clearer photos that take less space
