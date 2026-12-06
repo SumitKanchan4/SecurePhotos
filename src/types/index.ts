@@ -212,7 +212,16 @@ export interface SystemPrerequisites {
   vcredist: VcRedistPrerequisite;
   all_ready: boolean;
   error_message?: string | null;
+  /** Which problem `error_message` describes (T57). */
+  error_kind?: EngineProblemKind | null;
 }
+
+/**
+ * Why the photo engine isn't running (T57). The drive kinds come from the external drive
+ * dropping off: "drive_unplugged" while the library can't be read, "drive_dropped" once it is
+ * back (the app runs from the drive too, so it needs a restart).
+ */
+export type EngineProblemKind = "drive_unplugged" | "drive_dropped" | "engine_stopped" | "start_refused";
 
 export interface OptimizationProgress {
   is_active: boolean;

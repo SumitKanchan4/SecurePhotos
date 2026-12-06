@@ -71,6 +71,8 @@ graph TB
 
 **One engine, and it ends with the app.** The shell starts one engine at a time and never while its engine is still running. The engine runs inside a Windows Job Object set to stop its processes when the job closes; the shell holds the only handle, so when the app ends in any way, including a crash or a forced close, Windows stops the engine and any FFmpeg it started (`src-tauri/src/job.rs`). As a second line, the engine checks every second that the app's process (`SECUREPHOTOS_PARENT_PID`) is still running and shuts itself down when it isn't (`engine/services/parent_watch.py`). Either way nothing is left holding files open on the drive, so Windows can eject it.
 
+**When the drive drops off (T57).** The engine's program is read from the drive as it runs, so when the drive drops off USB, Windows ends the engine with an "in-page" error (0xC0000006). When the shell finds its engine stopped, `src-tauri/src/engine_exit.rs` works out why: if the library folder can't be read, the drive is unplugged ("drive_unplugged"); if it can but the exit code says the drive went away (0xC0000006, 0xC000000E, 0xC000009D), the drive dropped off and came back ("drive_dropped"); anything else is "engine_stopped". `check_system_prerequisites` returns this as `error_kind` with a plain message. The banner then asks to plug the drive back in, or offers Restart SecurePhotos (the app itself also runs from the drive, so starting only the engine isn't enough), and hides Start Engine and View Logs for drive problems. The app checks again every 15 seconds once it has been connected, and on Recheck.
+
 ## 3. How things work
 
 ### 3.1 Import

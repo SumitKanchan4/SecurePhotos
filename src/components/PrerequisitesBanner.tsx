@@ -1,8 +1,22 @@
 import React, { useState } from "react";
 import { openExternal } from "../services/external";
-import { AlertTriangle, RefreshCw, X, ExternalLink, Play, FileText } from "lucide-react";
+import { AlertTriangle, RefreshCw, RotateCcw, X, ExternalLink, Play, FileText } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { SystemPrerequisites } from "../types";
+import type { EngineProblemKind, SystemPrerequisites } from "../types";
+
+/** The banner's title for why the engine isn't running (T57). */
+export function engineProblemTitle(kind: EngineProblemKind | null | undefined): string {
+  switch (kind) {
+    case "drive_unplugged":
+      return "The drive with your photos isn't connected.";
+    case "drive_dropped":
+      return "The drive with your photos was unplugged.";
+    case "start_refused":
+      return "The photo engine couldn't start.";
+    default:
+      return "The photo engine stopped.";
+  }
+}
 
 interface PrerequisitesBannerProps {
   prerequisites: SystemPrerequisites | null;
@@ -36,7 +50,9 @@ export const PrerequisitesBanner: React.FC<PrerequisitesBannerProps> = ({
     return null;
   }
 
-  const { python, backend, vcredist, error_message } = prerequisites;
+  const { python, backend, vcredist, error_message, error_kind } = prerequisites;
+  // T57: starting the engine or reading its log can't help while the drive is the problem.
+  const driveProblem = error_kind === "drive_unplugged" || error_kind === "drive_dropped";
 
   const handleDownloadPython = () => {
     openExternal("https://www.python.org/downloads/");
@@ -126,7 +142,7 @@ export const PrerequisitesBanner: React.FC<PrerequisitesBannerProps> = ({
             ) : error_message ? (
               <div>
                 <span style={{ fontWeight: 600, color: "#f87171" }}>
-                  Engine Startup Warning:{" "}
+                  {engineProblemTitle(error_kind)}{" "}
                 </span>
                 <span style={{ color: "var(--text-secondary, #94a3b8)" }}>
                   {error_message}
@@ -190,7 +206,29 @@ export const PrerequisitesBanner: React.FC<PrerequisitesBannerProps> = ({
             </button>
           )}
 
-          {python.installed && !backend.running && onStartEngine && (
+          {error_kind === "drive_dropped" && (
+            <button
+              onClick={() => invoke("relaunch_app").catch(() => {})}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 12px",
+                backgroundColor: "color-mix(in srgb, var(--accent-ink) 20%, transparent)",
+                border: "1px solid color-mix(in srgb, var(--accent-ink) 40%, transparent)",
+                borderRadius: "var(--radius-sm, 6px)",
+                color: "var(--accent-ink)",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <RotateCcw size={13} />
+              Restart SecurePhotos
+            </button>
+          )}
+
+          {python.installed && !backend.running && onStartEngine && !driveProblem && (
             <button
               onClick={onStartEngine}
               disabled={isLoading}
@@ -213,25 +251,27 @@ export const PrerequisitesBanner: React.FC<PrerequisitesBannerProps> = ({
             </button>
           )}
 
-          <button
-            onClick={handleOpenLogs}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "6px 12px",
-              backgroundColor: "rgba(255, 255, 255, 0.08)",
-              border: "1px solid var(--border-subtle, rgba(255, 255, 255, 0.1))",
-              borderRadius: "var(--radius-sm, 6px)",
-              color: "var(--text-secondary, #cbd5e1)",
-              fontSize: "12px",
-              cursor: "pointer",
-            }}
-            title="Inspect background engine stdout and stderr logs"
-          >
-            <FileText size={13} />
-            View Logs
-          </button>
+          {!driveProblem && (
+            <button
+              onClick={handleOpenLogs}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 12px",
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                border: "1px solid var(--border-subtle, rgba(255, 255, 255, 0.1))",
+                borderRadius: "var(--radius-sm, 6px)",
+                color: "var(--text-secondary, #cbd5e1)",
+                fontSize: "12px",
+                cursor: "pointer",
+              }}
+              title="Inspect background engine stdout and stderr logs"
+            >
+              <FileText size={13} />
+              View Logs
+            </button>
+          )}
 
           <button
             onClick={onRecheck}
