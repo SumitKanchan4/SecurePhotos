@@ -29,6 +29,8 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **Turn a photo.** Turn a sideways photo in the viewer with the turn button or Ctrl+R (Ctrl+Shift+R turns it left; both are also in the "…" menu), or several at once from the selection bar. The turn is remembered everywhere: the grid, albums, stories, collages, downloads and the vault. The file itself isn't changed, and the photo's faces are found again so people show up in it.
 - **Covers and collages keep heads in.** Album and story covers, collage ideas, collages and story videos now crop around the faces in a photo instead of its middle, so tall photos no longer lose the top of someone's head. Collage ideas also show each photo's whole tile instead of only its top.
 
+- **The before/after line in the photo viewer follows your mouse.** Clicking near the line made it jump far to one side, and dragging it made it shake and fall behind. It now works like the one on the Dashboard.
+
 ### Your external drive
 - **When the drive is unplugged, the app says so.** Before, it showed "AI Engine process exited prematurely" with a code. Now it says the drive with your photos isn't connected and asks you to plug it back in, straight into the computer rather than through a hub if you can. Once the drive is back, a Restart SecurePhotos button starts the app again. Other engine stops are explained in plain words too.
 
