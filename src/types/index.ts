@@ -322,6 +322,9 @@ export interface StoryModel {
   vibe_mood: string;
   music_track_path: string;
   audio_url?: string | null;
+  /** The story's song: the player plays it and a downloaded video has it (owner, 2026-12-06). */
+  music_track_id?: string | null;
+  music_title?: string | null;
   cover_photo_id?: number | null;
   is_saved?: boolean;
   slides_count?: number;

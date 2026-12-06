@@ -11,7 +11,6 @@ import {
   ChevronRight,
   RefreshCw,
   Check,
-  Disc3,
   Bookmark,
   Trash2,
   Download,
@@ -20,6 +19,7 @@ import {
 import { StoryModel, MusicTrackItem } from "../types";
 import { apiFetch, getApiUrl } from "../services/api";
 import { useStoryVideo } from "./stories/useStoryVideo";
+import { useAppStore } from "../store/useAppStore";
 import { humanName } from "../utils/displayName";
 
 interface StoryPlayerModalProps {
@@ -28,122 +28,6 @@ interface StoryPlayerModalProps {
   onClose: () => void;
   onStoryDeleted?: (storyId: number) => void;
   onStorySaveToggled?: (storyId: number, isSaved: boolean) => void;
-}
-
-/**
- * Procedural Web Audio Soundscape Generator tailored for Story Vibes.
- * Generates harmonic chords in real time when no custom audio file is provided.
- */
-class StorySoundscapeGenerator {
-  private ctx: AudioContext | null = null;
-  private isPlaying: boolean = false;
-  private masterGain: GainNode | null = null;
-  private chordTimer: number | null = null;
-
-  // Harmonious chord progressions tailored for nostalgia and reflection
-  private chords = [
-    [261.63, 329.63, 392.00, 523.25], // C Major
-    [220.00, 261.63, 329.63, 440.00], // A Minor
-    [174.61, 220.00, 261.63, 349.23], // F Major
-    [196.00, 246.94, 293.66, 392.00], // G Major
-  ];
-  private chordIndex = 0;
-
-  public async start() {
-    if (this.isPlaying) return;
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.isPlaying = true;
-
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(0.001, this.ctx.currentTime);
-      this.masterGain.gain.exponentialRampToValueAtTime(0.24, this.ctx.currentTime + 1.2);
-      this.masterGain.connect(this.ctx.destination);
-
-      if (this.ctx.state === "suspended") {
-        await this.ctx.resume().catch(() => {});
-      }
-
-      this.schedulePad();
-    } catch (err) {
-      console.warn("Audio autoplay blocked or unsupported:", err);
-    }
-  }
-
-  public setMute(muted: boolean) {
-    if (!this.masterGain || !this.ctx) return;
-    this.masterGain.gain.setValueAtTime(muted ? 0.0001 : 0.24, this.ctx.currentTime);
-  }
-
-  private schedulePad() {
-    if (!this.ctx || !this.isPlaying || !this.masterGain) return;
-
-    if (this.ctx.state === "suspended") {
-      this.ctx.resume().then(() => {
-        if (this.isPlaying) this.schedulePad();
-      }).catch(() => {});
-      return;
-    }
-
-    const chord = this.chords[this.chordIndex % this.chords.length];
-    this.chordIndex++;
-
-    const now = this.ctx.currentTime;
-    const duration = 5.0; // 5 seconds per harmonic chord transition
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(800, now);
-    filter.Q.setValueAtTime(1.0, now);
-    filter.connect(this.masterGain);
-
-    chord.forEach((freq, idx) => {
-      if (!this.ctx) return;
-      const osc = this.ctx.createOscillator();
-      const oscGain = this.ctx.createGain();
-
-      osc.type = idx % 2 === 0 ? "sine" : "triangle";
-      osc.frequency.setValueAtTime(freq, now);
-      osc.detune.setValueAtTime((idx - 1.5) * 5, now);
-
-      oscGain.gain.setValueAtTime(0.001, now);
-      oscGain.gain.linearRampToValueAtTime(0.07, now + 1.2);
-      oscGain.gain.setValueAtTime(0.07, now + duration - 1.5);
-      oscGain.gain.linearRampToValueAtTime(0.001, now + duration);
-
-      osc.connect(oscGain);
-      oscGain.connect(filter);
-
-      osc.start(now);
-      osc.stop(now + duration + 0.1);
-    });
-
-    this.chordTimer = window.setTimeout(() => {
-      if (this.isPlaying) this.schedulePad();
-    }, 4500);
-  }
-
-  public stop() {
-    this.isPlaying = false;
-    if (this.chordTimer) {
-      clearTimeout(this.chordTimer);
-      this.chordTimer = null;
-    }
-    if (this.masterGain && this.ctx) {
-      try {
-        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, this.ctx.currentTime);
-        this.masterGain.gain.linearRampToValueAtTime(0.0001, this.ctx.currentTime + 0.3);
-        setTimeout(() => {
-          this.ctx?.close().catch(() => {});
-          this.ctx = null;
-        }, 400);
-      } catch {
-        this.ctx = null;
-      }
-    }
-  }
 }
 
 /**
@@ -228,6 +112,7 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const showToast = useAppStore((s) => s.showToast);
 
   // Video element state & refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -247,11 +132,12 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
 
   // Audio system state
   const [availableTracks, setAvailableTracks] = useState<MusicTrackItem[]>([]);
+  // The story's song (kept by the engine, so a downloaded video has the same one).
   const [activeAudioUrl, setActiveAudioUrl] = useState<string | null>(null);
-  const [activeTrackTitle, setActiveTrackTitle] = useState<string>("Procedural Ambient Chords");
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
+  const [activeTrackTitle, setActiveTrackTitle] = useState<string>("No music");
   const [showSoundtrackMenu, setShowSoundtrackMenu] = useState(false);
 
-  const soundscapeRef = useRef<StorySoundscapeGenerator | null>(null);
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
 
   // Fetch available tracks for the in-player soundtrack picker
@@ -263,8 +149,14 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
         setAvailableTracks(tracks);
       }
     } catch {
-      // Audio tracks load failed; fallback to procedural
+      // The menu stays empty; the story's own song still plays.
     }
+  }, []);
+
+  const applySong = useCallback((song: { audio_url?: string | null; music_track_id?: string | null; music_title?: string | null }) => {
+    setActiveAudioUrl(song.audio_url ? (song.audio_url.startsWith("http") ? song.audio_url : getApiUrl(song.audio_url)) : null);
+    setActiveTrackId(song.music_track_id ?? null);
+    setActiveTrackTitle(song.audio_url ? song.music_title || "Story music" : "No music");
   }, []);
 
   // Fetch story details from backend
@@ -276,16 +168,7 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
         const data: StoryModel = await res.json();
         setStory(data);
         setCurrentSlideIndex(0);
-        if (data.audio_url) {
-          const streamUrl = data.audio_url.startsWith("http")
-            ? data.audio_url
-            : getApiUrl(data.audio_url);
-          setActiveAudioUrl(streamUrl);
-          setActiveTrackTitle(`${data.vibe_mood ? data.vibe_mood.charAt(0).toUpperCase() + data.vibe_mood.slice(1) : "Curated"} Soundtrack`);
-        } else {
-          setActiveAudioUrl(null);
-          setActiveTrackTitle("Procedural Ambient Chords");
-        }
+        applySong(data);
       } else {
         // Fallback: try loading all stories and find matching ID
         const allRes = await apiFetch("/api/stories");
@@ -295,16 +178,7 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
           if (found) {
             setStory(found);
             setCurrentSlideIndex(0);
-            if (found.audio_url) {
-              const streamUrl = found.audio_url.startsWith("http")
-                ? found.audio_url
-                : getApiUrl(found.audio_url);
-              setActiveAudioUrl(streamUrl);
-              setActiveTrackTitle(`${found.vibe_mood ? found.vibe_mood.charAt(0).toUpperCase() + found.vibe_mood.slice(1) : "Curated"} Soundtrack`);
-            } else {
-              setActiveAudioUrl(null);
-              setActiveTrackTitle("Procedural Ambient Chords");
-            }
+            applySong(found);
           }
         }
       }
@@ -313,7 +187,24 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [applySong]);
+
+  // A song picked in the menu is kept for the story, so its video has it too (owner, 2026-12-06).
+  const chooseSong = async (trk: MusicTrackItem) => {
+    setShowSoundtrackMenu(false);
+    applySong({ audio_url: trk.stream_url, music_track_id: trk.id, music_title: trk.title || trk.filename });
+    if (!story) return;
+    try {
+      const res = await apiFetch(`/api/stories/${story.id}/music`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track_id: trk.id }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      showToast("Couldn't keep this song for the story. Pick it again.", "warning");
+    }
+  };
 
   // T52: the story as a video with its music, saved to the Downloads folder.
   const storyVideo = useStoryVideo(story?.id, story?.title ?? "Story");
@@ -416,10 +307,6 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
       audioElementRef.current.src = "";
       audioElementRef.current = null;
     }
-    if (soundscapeRef.current) {
-      soundscapeRef.current.stop();
-      soundscapeRef.current = null;
-    }
   };
 
   // Background soundtrack controller: auto-pauses during video slides so video plays its own native audio
@@ -434,20 +321,10 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
       if (audioElementRef.current) {
         audioElementRef.current.pause();
       }
-      if (soundscapeRef.current) {
-        soundscapeRef.current.stop();
-        soundscapeRef.current = null;
-      }
       return;
     }
 
     if (activeAudioUrl) {
-      // User-provided soundtrack via HTML5 Audio
-      if (soundscapeRef.current) {
-        soundscapeRef.current.stop();
-        soundscapeRef.current = null;
-      }
-
       if (!audioElementRef.current || audioElementRef.current.src !== activeAudioUrl) {
         if (audioElementRef.current) {
           audioElementRef.current.pause();
@@ -464,31 +341,15 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
 
       if (isPlaying && !isMuted) {
         audioElementRef.current.play().catch((e) => {
-          console.warn("HTML5 audio playback blocked, falling back to procedural synthesizer:", e);
-          soundscapeRef.current = new StorySoundscapeGenerator();
-          soundscapeRef.current.start();
-          soundscapeRef.current.setMute(isMuted);
+          console.warn("The story's song couldn't play:", e);
         });
       } else {
         audioElementRef.current.pause();
       }
-    } else {
-      // Procedural Web Audio Synthesizer fallback
-      if (audioElementRef.current) {
-        audioElementRef.current.pause();
-        audioElementRef.current = null;
-      }
-
-      if (isPlaying && !isMuted) {
-        if (!soundscapeRef.current) {
-          soundscapeRef.current = new StorySoundscapeGenerator();
-          soundscapeRef.current.start();
-          soundscapeRef.current.setMute(isMuted);
-        }
-      } else {
-        soundscapeRef.current?.stop();
-        soundscapeRef.current = null;
-      }
+    } else if (audioElementRef.current) {
+      // No song (no music in the library): the story plays quietly.
+      audioElementRef.current.pause();
+      audioElementRef.current = null;
     }
   }, [isOpen, activeAudioUrl, isPlaying, isMuted, isCurrentSlideVideo]);
 
@@ -524,7 +385,6 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
     if (audioElementRef.current) {
       audioElementRef.current.muted = nextMuted;
     }
-    soundscapeRef.current?.setMute(nextMuted);
     if (videoRef.current) {
       videoRef.current.muted = nextMuted;
     }
@@ -767,50 +627,15 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
                 Select Soundtrack
               </div>
 
-              {/* Procedural Web Audio Option */}
-              <div
-                onClick={() => {
-                  setActiveAudioUrl(null);
-                  setActiveTrackTitle("Procedural Ambient Chords");
-                  setShowSoundtrackMenu(false);
-                }}
-                className="clickable"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "8px 10px",
-                  borderRadius: "var(--radius-md)",
-                  backgroundColor: !activeAudioUrl ? "color-mix(in srgb, var(--accent-ink) 20%, transparent)" : "transparent",
-                  color: "#ffffff",
-                  fontSize: "12px",
-                  cursor: "pointer",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Disc3 size={14} style={{ color: "var(--accent-primary)" }} />
-                  <div>
-                    <div style={{ fontWeight: 600 }}>Ambient Chords</div>
-                    <div style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)" }}>Procedural Synthesizer</div>
-                  </div>
-                </div>
-                {!activeAudioUrl && <Check size={14} style={{ color: "var(--accent-primary)" }} />}
-              </div>
-
-              {/* User Custom Tracks */}
+              {/* The music library's songs (included and the person's own) */}
               {availableTracks.map((trk) => {
-                const streamUrl = trk.stream_url.startsWith("http")
-                  ? trk.stream_url
-                  : getApiUrl(trk.stream_url);
-                const isSelected = activeAudioUrl === streamUrl || activeAudioUrl === trk.stream_url;
+                const isSelected = trk.id === activeTrackId;
                 return (
                   <div
                     key={trk.id}
-                    onClick={() => {
-                      setActiveAudioUrl(streamUrl);
-                      setActiveTrackTitle(trk.title || trk.filename);
-                      setShowSoundtrackMenu(false);
-                    }}
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    onClick={() => chooseSong(trk)}
                     className="clickable"
                     style={{
                       display: "flex",
@@ -847,7 +672,7 @@ export const StoryPlayerModal: React.FC<StoryPlayerModalProps> = ({
           <button
             onClick={toggleMute}
             className="clickable"
-            title={isMuted ? "Unmute Ambient Music" : "Mute Music"}
+            title={isMuted ? "Unmute music" : "Mute music"}
             style={{
               background: "rgba(0, 0, 0, 0.55)",
               backdropFilter: "blur(16px)",

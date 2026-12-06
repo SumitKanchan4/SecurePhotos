@@ -432,6 +432,20 @@ def get_track_for_mood(mood: str) -> Optional[MusicTrack]:
     return _pick_for_mood(own, mood) or _pick_for_mood([t for t in all_tracks if t.included], mood)
 
 
+async def story_track(conn: Any, story_id: int, mood: str, kept_id: Optional[str]) -> Optional[MusicTrack]:
+    """The story's song: the one it keeps (``stories.music_track_id``), else one for its mood,
+    which it then keeps. The player, its song menu and the downloaded video all use this, so
+    the video has the song the person heard (owner, 2026-12-06). ``conn`` is committed."""
+    track = get_track_by_id(kept_id) if kept_id else None
+    if track is not None:
+        return track
+    track = get_track_for_mood(mood)
+    if track is not None:
+        await conn.execute("UPDATE stories SET music_track_id = ? WHERE id = ?;", (track.id, story_id))
+        await conn.commit()
+    return track
+
+
 def _pick_for_mood(all_tracks: List[MusicTrack], mood: str) -> Optional[MusicTrack]:
     """The mood's songs, else ones on Auto, else any."""
     # 1. Exact match on explicit mood or on auto with matching detected_mood

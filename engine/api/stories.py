@@ -19,6 +19,7 @@ from engine.services.music_service import (
     get_track_by_id,
     scan_music_library,
     save_uploaded_music,
+    story_track,
     update_track_mood,
 )
 from engine.services.stories_planner import FOR_YOU  # For you keeps ~6 suggestions (P3).
@@ -106,8 +107,8 @@ async def list_stories(
         # the vault leaves the story; a story with fewer than 2 photos left isn't listed (it
         # comes back if its photos are restored from Trash).
         query = f"""
-            SELECT s.id, s.title, s.story_type, s.vibe_mood, s.music_track_path, s.cover_photo_id,
-                   COALESCE(s.is_saved, 0) as is_saved, s.created_at,
+            SELECT s.id, s.title, s.story_type, s.vibe_mood, s.music_track_path, s.music_track_id,
+                   s.cover_photo_id, COALESCE(s.is_saved, 0) as is_saved, s.created_at,
                    COUNT(sp.id) as slides_count,
                    MIN(sp.taken_at) as first_taken_at,
                    MAX(sp.taken_at) as last_taken_at
@@ -155,6 +156,7 @@ async def list_stories(
             cover = r["cover_photo_id"]
             if cover not in shown_covers:
                 cover = (previews.get(r["id"]) or [None])[0]
+            kept = get_track_by_id(r["music_track_id"]) if r["music_track_id"] else None
             stories.append(
                 StoryModel(
                     id=r["id"],
@@ -162,7 +164,9 @@ async def list_stories(
                     story_type=r["story_type"],
                     vibe_mood=mood,
                     music_track_path=r["music_track_path"],
-                    audio_url=mood_urls.get(mood),
+                    audio_url=kept.stream_url if kept else mood_urls.get(mood),
+                    music_track_id=kept.id if kept else None,
+                    music_title=kept.title if kept else None,
                     cover_photo_id=cover,
                     is_saved=bool(r["is_saved"]),
                     slides_count=r["slides_count"],
@@ -411,6 +415,33 @@ async def stream_music_track(track_id: str):
     )
 
 
+class StoryMusicChoice(BaseModel):
+    track_id: str
+
+
+class StoryMusic(BaseModel):
+    music_track_id: str
+    music_title: str
+    audio_url: str
+
+
+@router.put("/{story_id}/music", response_model=StoryMusic, status_code=status.HTTP_200_OK)
+async def choose_story_music(story_id: int, choice: StoryMusicChoice) -> StoryMusic:
+    """Keeps the song picked in the player for the story, so its video has it too."""
+    track = get_track_by_id(choice.track_id)
+    if track is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="That song isn't in the music library.")
+    conn = await get_db_connection()
+    try:
+        cur = await conn.execute("UPDATE stories SET music_track_id = ? WHERE id = ?;", (track.id, story_id))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Story with ID {story_id} was not found.")
+        await conn.commit()
+    finally:
+        await conn.close()
+    return StoryMusic(music_track_id=track.id, music_title=track.title, audio_url=track.stream_url)
+
+
 # ── 3. Single Story Details Endpoint ─────────────────────────────────────────
 
 @router.get("/{story_id}", response_model=StoryModel, status_code=status.HTTP_200_OK)
@@ -420,8 +451,8 @@ async def get_story(story_id: int) -> StoryModel:
     try:
         async with conn.execute(
             """
-            SELECT s.id, s.title, s.story_type, s.vibe_mood, s.music_track_path, s.cover_photo_id,
-                   COALESCE(s.is_saved, 0) as is_saved
+            SELECT s.id, s.title, s.story_type, s.vibe_mood, s.music_track_path, s.music_track_id,
+                   s.cover_photo_id, COALESCE(s.is_saved, 0) as is_saved
             FROM stories s
             WHERE s.id = ?;
             """,
@@ -462,13 +493,16 @@ async def get_story(story_id: int) -> StoryModel:
         ]
 
         mood = r["vibe_mood"] or "acoustic"
+        track = await story_track(conn, story_id, mood, r["music_track_id"])
         return StoryModel(
             id=r["id"],
             title=r["title"],
             story_type=r["story_type"],
             vibe_mood=mood,
             music_track_path=r["music_track_path"],
-            audio_url=_resolve_audio_url_for_mood(mood),
+            audio_url=track.stream_url if track else None,
+            music_track_id=track.id if track else None,
+            music_title=track.title if track else None,
             cover_photo_id=r["cover_photo_id"],
             is_saved=bool(r["is_saved"]),
             slides_count=len(slides),

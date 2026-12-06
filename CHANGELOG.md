@@ -14,7 +14,9 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 - **Hiding a group asks why.** "Someone I won't name" also keeps their photos out of stories and collages; "Not a face" is for a toy, a cushion or a picture. Groups you hid before count as people you won't name.
 
 ### Stories and collages
-- **Download a story as a video with its music,** from the story player or a saved story. It is made on your computer (about half a minute for a one-minute story) and saved to your Downloads folder. Tall phone photos are shown whole.
+- **Download a story as a video with its music,** from the story player or a saved story. It is made on your computer (about half a minute for a one-minute story) and saved to your Downloads folder. Tall phone photos are shown whole, and the slow zoom glides without shaking.
+- **Each story keeps its song.** The story player's music button shows the song's name, and the video has the same song. Pick another song in the player and the story keeps that one, for the player and for its next video.
+- **The made-up "Ambient Chords" music is gone.** Stories play the songs that come with SecurePhotos, or your own songs from Settings, Music.
 - **Deleted photos leave stories straight away,** and a photo moved to the vault never shows in a story. A story with fewer than 2 photos left is hidden until you restore them from Trash.
 - **"Moments with {name}" collages show the person clearly:** up to 4 photos where their face is big and sharp, from different days, without near-copies.
 - **Stories and collages leave out photos where someone you haven't named, or won't name, is one of the main people.**

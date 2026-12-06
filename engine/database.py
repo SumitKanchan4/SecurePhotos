@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS stories (
     person_id INTEGER REFERENCES persons(id) ON DELETE CASCADE,
     cover_photo_id INTEGER REFERENCES photos(id) ON DELETE SET NULL,
     music_track_path TEXT,          -- Relative path to bundled or custom soundtrack
+    music_track_id TEXT,            -- The story's song (music_service.story_track)
     rendered_video_path TEXT,       -- Optional cached 4K MP4 export
     is_saved BOOLEAN DEFAULT 0,     -- Google Photos-style bookmark / permanent keep
     story_key TEXT,                 -- kind + subject, e.g. 'on_this_day:2021-11' (R7f)
@@ -949,6 +950,10 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
             await conn.execute("ALTER TABLE stories ADD COLUMN story_key TEXT;")
             logger.info("Migrated stories schema: added story_key column.")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_key ON stories(story_key);")
+        # The story's song, so the player and the downloaded video use the same one.
+        if "music_track_id" not in existing_story_cols:
+            await conn.execute("ALTER TABLE stories ADD COLUMN music_track_id TEXT;")
+            logger.info("Migrated stories schema: added music_track_id column.")
         await _remove_duplicate_stories(conn)
 
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_stories_saved_created ON stories(is_saved, created_at DESC);")
