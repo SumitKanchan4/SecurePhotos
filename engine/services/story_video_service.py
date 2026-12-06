@@ -10,8 +10,9 @@ the story's music fading in at the start and out at the end. Measured on the own
   video in a story shows its preview picture.
 - Only photos still in the library are used (not in Trash or the vault), at most MAX_PHOTOS.
 - The video is kept in the library (``exports/stories``) and reused until the story's photos or
-  its mood change; it is deleted with the story (``stories.rendered_video_path``). Like the
-  player, it takes one of the mood's songs at random.
+  its song or mood change; it is deleted with the story (``stories.rendered_video_path``).
+- Its music is the story's song (``music_service.story_track``): the one the player plays and
+  the person can change in the player's song menu.
 - It takes the one heavy-work slot as work the user asked for (``cpu_budget.USER``) and runs
   below normal priority on half the cores, like the other video work.
 """
@@ -34,7 +35,7 @@ from engine.config import settings
 from engine.database import get_db_connection
 from engine.services import cpu_budget, photo_focus, photo_turn
 from engine.services.media_paths import resolve_stored_path, to_db_path
-from engine.services.music_service import get_track_for_mood
+from engine.services.music_service import story_track
 from engine.services.video_runtime import get_ffmpeg_path
 
 logger = logging.getLogger("securephotos.story_video")
@@ -52,7 +53,7 @@ FRAME_W, FRAME_H = int(OUT_W * ZOOM), int(OUT_H * ZOOM)
 FILL_ASPECT = 1.5
 MAX_PHOTOS = 40
 # Changes whenever the look of the video changes, so videos made before are made again.
-RENDER_VERSION = "1"
+RENDER_VERSION = "2"
 
 # A story's photo is used only while it is in the library (as in engine/api/stories.py).
 _SHOWN = "p.trashed_at IS NULL AND COALESCE(p.is_encrypted, 0) = 0"
@@ -91,21 +92,35 @@ def compose_frame(source: Path, dest: Path, turn: int = 0, focus: Optional[Tuple
     frame.save(dest, "JPEG", quality=92)
 
 
+def _zoom_filter(zoom_in: bool, frame_count: int) -> str:
+    """The slow zoom (in, or out) over ``frame_count`` frames, centred on the photo.
+
+    Done with ``perspective``, which places the picture at fractions of a pixel. FFmpeg's
+    zoompan cuts on whole pixels, so its zoom moved in uneven steps and the video shook
+    (owner, 2026-12-06)."""
+    share = f"on/{frame_count - 1}"
+    zoom = f"(1+{ZOOM - 1:.3f}*{share})" if zoom_in else f"({ZOOM:.3f}-{ZOOM - 1:.3f}*{share})"
+    left, right = f"W/2-W/(2*{zoom})", f"W/2+W/(2*{zoom})"
+    top, bottom = f"H/2-H/(2*{zoom})", f"H/2+H/(2*{zoom})"
+    corners = {"x0": left, "y0": top, "x1": right, "y1": top, "x2": left, "y2": bottom, "x3": right, "y3": bottom}
+    return "perspective=" + ":".join(f"{k}='{v}'" for k, v in corners.items()) + ":interpolation=linear:eval=frame"
+
+
 def build_ffmpeg_args(ffmpeg: str, frames: List[Path], seconds: float, music: Optional[Path], out: Path, threads: int) -> List[str]:
     """The FFmpeg command for a story video made of ``frames`` (see the module docstring)."""
     total = video_length(len(frames), seconds)
     frame_count = int(round((seconds + FADE) * FPS))
     args = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-threads", str(threads)]
     for frame in frames:
-        args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds + FADE:.3f}", "-i", str(frame)]
+        # Read once; the loop filter below repeats it for all of the photo's frames.
+        args += ["-i", str(frame)]
     if music is not None:
         args += ["-stream_loop", "-1", "-i", str(music)]
     parts = []
     for i in range(len(frames)):
-        grow = f"{ZOOM - 1:.3f}*on/{frame_count}"
-        zoom = f"min(1+{grow},{ZOOM:.3f})" if i % 2 == 0 else f"max({ZOOM:.3f}-{grow},1)"
         parts.append(
-            f"[{i}:v]zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={FPS},"
+            f"[{i}:v]loop=loop={frame_count - 1}:size=1:start=0,setpts=N/({FPS}*TB),"
+            f"{_zoom_filter(i % 2 == 0, frame_count)},scale={OUT_W}:{OUT_H}:flags=bicubic,"
             f"setsar=1,format=yuv420p[v{i}]"
         )
     last = "v0"
@@ -147,13 +162,17 @@ def _exports_dir() -> Path:
 
 
 async def _story_inputs(story_id: int) -> Optional[Dict[str, Any]]:
-    """The story's mood, title, kept video and photos still shown (in order), or None."""
+    """The story's mood, title, song, kept video and photos still shown (in order), or None."""
     conn = await get_db_connection()
     try:
-        async with conn.execute("SELECT title, vibe_mood, rendered_video_path FROM stories WHERE id = ?;", (story_id,)) as cur:
+        async with conn.execute(
+            "SELECT title, vibe_mood, music_track_id, rendered_video_path FROM stories WHERE id = ?;", (story_id,)
+        ) as cur:
             story = await cur.fetchone()
         if not story:
             return None
+        mood = story["vibe_mood"] or "acoustic"
+        track = await story_track(conn, story_id, mood, story["music_track_id"])
         async with conn.execute(
             f"""SELECT p.id, p.filepath, p.preview_path, p.thumbnail_path, p.mime_type, p.rotation
                 FROM story_items si JOIN photos p ON p.id = si.photo_id
@@ -167,7 +186,11 @@ async def _story_inputs(story_id: int) -> Optional[Dict[str, Any]]:
             p["focus"] = focus.get(p["id"])
     finally:
         await conn.close()
-    return {"title": story["title"], "mood": story["vibe_mood"] or "acoustic", "kept": story["rendered_video_path"], "photos": photos}
+    music = Path(track.filepath) if track and os.path.exists(track.filepath) else None
+    return {
+        "title": story["title"], "mood": mood, "kept": story["rendered_video_path"], "photos": photos,
+        "song": track.id if music else None, "music": music,
+    }
 
 
 def _source_picture(photo: Dict[str, Any]) -> Optional[Path]:
@@ -185,11 +208,11 @@ def _source_picture(photo: Dict[str, Any]) -> Optional[Path]:
     return None
 
 
-def _video_name(story_id: int, photo_ids: List[Any], mood: str) -> str:
-    """Named after what it shows. The song isn't part of it: like the player, a video takes one
-    of the mood's songs at random, and keeps it. A turned photo (T58) is named with its turn
-    (see :func:`_usable_pictures`), so turning it makes the video again."""
-    digest = hashlib.sha256(json.dumps([photo_ids, mood, RENDER_VERSION]).encode()).hexdigest()[:12]
+def _video_name(story_id: int, photo_ids: List[Any], mood: str, song: Optional[str]) -> str:
+    """Named after what it shows and plays, so a new song for the story makes the video again.
+    A turned photo (T58) is named with its turn (see :func:`_usable_pictures`), so turning it
+    makes the video again too."""
+    digest = hashlib.sha256(json.dumps([photo_ids, mood, song, RENDER_VERSION]).encode()).hexdigest()[:12]
     return f"story_{story_id}_{digest}.mp4"
 
 
@@ -212,7 +235,7 @@ async def ready_video(story_id: int) -> Optional[Path]:
     if path is None or not path.exists():
         return None
     used = await asyncio.to_thread(_usable_pictures, inputs["photos"])
-    expected = _video_name(story_id, [u["key"] for u in used], inputs["mood"])
+    expected = _video_name(story_id, [u["key"] for u in used], inputs["mood"], inputs["song"])
     return path if path.name == expected else None
 
 
@@ -265,13 +288,12 @@ async def _make_video(story_id: int, inputs: Dict[str, Any]) -> None:
         ffmpeg = get_ffmpeg_path()
         if not ffmpeg:
             raise RuntimeError("FFmpeg isn't available.")
-        track = get_track_for_mood(inputs["mood"])
-        music = Path(track.filepath) if track and os.path.exists(track.filepath) else None
+        music = inputs["music"]
         sources = await asyncio.to_thread(_usable_pictures, inputs["photos"])
         if not sources:
             raise RuntimeError("The story's photos aren't on this computer.")
         seconds = seconds_for(inputs["mood"])
-        name = _video_name(story_id, [u["key"] for u in sources], inputs["mood"])
+        name = _video_name(story_id, [u["key"] for u in sources], inputs["mood"], inputs["song"])
         dest = _exports_dir() / name
 
         async with cpu_budget.heavy(cpu_budget.USER, f"Story video {story_id}"):

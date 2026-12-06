@@ -180,6 +180,9 @@ class StoryModel(BaseModel):
     vibe_mood: str
     music_track_path: Optional[str] = None
     audio_url: Optional[str] = None
+    # The story's song (music_service.story_track), shown on the player's song button.
+    music_track_id: Optional[str] = None
+    music_title: Optional[str] = None
     cover_photo_id: Optional[int] = None
     is_saved: bool = False
     slides_count: int = 0
