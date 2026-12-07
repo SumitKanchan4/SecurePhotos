@@ -6,7 +6,7 @@
 
 SecurePhotos keeps your photos, videos and documents on your own computer or external drive. Nothing is uploaded, there is no account to create and no subscription to pay.
 
-It sorts your photos by date, finds the people in them, picks out documents and receipts, brings old prints back to life, and keeps private files in a locked vault. All of this runs on your computer.
+It sorts your photos by date, finds the people in them, picks out documents and receipts, brings old prints back to life, turns your trips and memories into stories with music, and keeps private files in a locked vault. All of this runs on your computer.
 
 If you want to build or change the app, start with the [developer guide](docs/development.md).
 
@@ -26,6 +26,8 @@ The screenshots use free sample photos, none of them personal; see [the credits]
 ### Your library, on your drive
 SecurePhotos is made to live on an external drive. Install it there, and the app and everything it keeps sit together on the drive: your photos, the vault, thumbnails and the app's own data. Plug the drive into another Windows computer, open SecurePhotos from the drive and carry on where you left off. Nothing needs to be installed on that computer first.
 
+If the drive comes loose while SecurePhotos is open, the app tells you the drive isn't connected. Plug it back in, straight into the computer rather than through a hub if you can, and a **Restart SecurePhotos** button gets you going again.
+
 The first time you use a computer, SecurePhotos asks whether it should improve your photos there too, or only let you view them. If it should, it takes half a minute to get to know the computer and uses its graphics card wherever that is faster. Settings, under Storage, lists every computer your drive has been plugged into, so you can change your mind at any time.
 
 ### Bringing photos in
@@ -41,11 +43,16 @@ After an import, each new photo is prepared in the background. You can use your 
 
 A small ring on each photo shows its progress. Videos are prepared after the photos.
 
+### Looking at your photos
+Open a photo to see it on a dark background, so its colours look true. Zoom with the mouse wheel or a double-click, and drag to look around. Turn a sideways photo with the turn button or Ctrl + R, or several at once from the selection bar; the turn is remembered everywhere, and the file itself isn't changed. **Download** saves the photo, or a print-ready copy for large prints.
+
 ### Old photos
 SecurePhotos can add colour to black-and-white prints, bring back faded colours, sharpen blurry faces and remove scratches and spots. It always keeps the original next to the improved copy, so you can compare them and choose which to keep. Not happy with a result? **Try again** makes it again from the original with other settings, such as the other colour style, and lets you keep whichever you prefer. You decide in Settings whether improving happens only when you ask or automatically.
 
 ### People
-Name a face once and SecurePhotos finds that person across your library. You can mark close family and friends, merge groups that turn out to be the same person, and remove anything that was wrongly taken for a face.
+Name a face once and SecurePhotos finds that person across your library. As you type a name, it suggests the people you have already named, sorted into family, friends, relatives, colleagues and acquaintances. If some photos on a person's page don't look like them, **Check photos** walks you through them a few at a time, and your answers are remembered.
+
+You can keep close ones at the top, merge groups that turn out to be the same person, and remove anything that was wrongly taken for a face. Someone you'd rather not name can be hidden, and their photos then stay out of stories and collages.
 
 ![The People page asking who is in the old family photos](docs/images/screenshot-people.jpg)
 
@@ -53,13 +60,17 @@ Name a face once and SecurePhotos finds that person across your library. You can
 Receipts, tickets, IDs and other paperwork are separated from your memories, and the words printed on them can be searched.
 
 ### Stories and albums
-SecurePhotos suggests stories from your trips, the people you love, this week in past years and old photos it has restored. Save the ones you like. Three songs come with the app, so every story has music; add your own in Settings, under Music, and they are used first. You can also make albums of your own and save suggested collages.
+SecurePhotos suggests stories from your trips, the people you love, this week in past years and old photos it has restored. Save the ones you like, or download one as a video to share; it is made on your computer and saved to your Downloads folder.
+
+Every story has its own song, and the video plays the same one. Don't like it? Pick another in the story player. Three songs come with the app; add your own in Settings, under Music, and they are used first.
+
+You can also make albums of your own, add photos to them from your library or straight from your computer, and save suggested collages.
 
 ### Private Vault
 Keep sensitive photos and documents behind a password. Add them straight to the vault with **Add photos**, or move them in from your library. By default the originals are removed from where they were once their locked copy is checked, so no unprotected copy stays behind; you can change that in Settings. Select photos in the vault to move them back to your library or to Trash. Vault files are encrypted, and they are only decrypted in memory while you look at them. A 4-digit PIN reopens the vault quickly while the app stays open. If you forget your password, the Emergency Card you saved during setup is the only way back in.
 
 ### Keeping things tidy
-The Dashboard shows what's in your library: photos from this week in earlier years, what you just added, an old photo brought back, the people you photograph most and your year month by month. It also points you to duplicates you can remove, improved photos still waiting for your choice, and large videos that can be made smaller. Deleted items stay in Trash for 30 days before they are removed for good.
+The Dashboard shows what's in your library: photos from this week in earlier years, what you just added, an old photo brought back, the people you photograph most and your year month by month. Under **Worth doing** it points you to what is worth tidying, with the space each would free: duplicates, improved photos still waiting for your choice, large videos that can be made smaller, photos that are bigger than they need to be, and Trash. Deleted items stay in Trash for 30 days before they are removed for good.
 
 ## Getting started
 
