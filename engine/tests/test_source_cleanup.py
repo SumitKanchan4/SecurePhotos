@@ -50,6 +50,7 @@ async def imported(tmp_path, monkeypatch):
         "trashed": _photo(pc / "Old" / "trashed.jpg", (120, 60, 30)),
         "other_pc": _photo(pc / "Old" / "other_pc.jpg", (30, 60, 120)),
         "cloud": _photo(pc / "OneDrive" / "cloud.jpg", (60, 120, 30)),
+        "vault": _photo(pc / "Private" / "vault.jpg", (150, 30, 150)),  # Moved to the vault later.
     }
     ids = {}
     async with db_connection() as conn:
@@ -62,6 +63,7 @@ async def imported(tmp_path, monkeypatch):
                 "original_file_hash": calculate_file_hash(src), "is_managed": 1, "original_path": str(src),
                 "volume_uuid": ELSEWHERE if key == "other_pc" else HERE,
                 "trashed_at": "2026-12-01 10:00:00" if key == "trashed" else None,
+                "is_encrypted": 1 if key == "vault" else 0,
             }
             cur = await conn.execute(f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))});", tuple(cols.values()))
             ids[key] = cur.lastrowid
@@ -117,6 +119,7 @@ async def test_the_card_counts_files_still_there_on_disks_connected_now(imported
     states = await _states(imported["ids"])
     assert states["gone"] == "gone"  # Remembered, so it isn't looked for again.
     assert states["other_pc"] is None and states["trashed"] is None
+    assert states["vault"] is None  # Vault photos never show outside the vault, not even a folder.
 
 
 async def test_the_card_count_is_kept_a_while_and_counted_again_when_its_rows_change(imported):
@@ -152,6 +155,7 @@ async def test_files_go_to_the_recycle_bin_and_stop_counting(imported):
     assert states["keep1"] == states["keep2"] == "recycled"
     # Everything else is untouched, and the card counts nothing left to remove.
     assert files["edited"].exists() and files["other_pc"].exists() and files["trashed"].exists() and files["cloud"].exists()
+    assert files["vault"].exists()
     assert (await source_cleanup.summary())["count"] == 0
 
 

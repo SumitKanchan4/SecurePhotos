@@ -128,13 +128,14 @@ def _inside_library(path: Path) -> bool:
 
 def _counted(drives: Dict[str, str]) -> Tuple[str, Tuple[str, ...]]:
     """The rows the card counts: imported from a disk connected now, not yet found gone, changed
-    or removed, and the photo still in the library (not in Trash)."""
+    or removed, and the photo still in the library (not in Trash, not in the vault: vault photos
+    never show outside the vault, not even their folder)."""
     marks = ",".join("?" * len(drives))
     return (
         f"""FROM photos
             WHERE is_managed = 1 AND original_path IS NOT NULL AND original_path <> ''
               AND trashed_at IS NULL AND source_state IS NULL
-              AND COALESCE(is_encrypted, 0) IN (0, 1)
+              AND COALESCE(is_encrypted, 0) = 0
               AND upper(volume_uuid) IN ({marks})""",
         tuple(drives),
     )
