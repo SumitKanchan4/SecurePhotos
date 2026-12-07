@@ -4,6 +4,8 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+## [1.2.0] - 2026-12-07
+
 ### People
 - **Photos of other people no longer end up under someone's name.** One blurry face that looked a little like two people joined them into one group, and naming the group gave every photo in it that name. Groups now join only when their faces really match. Your faces are regrouped once when you start this version; the names you gave stay as they are.
 - **Check photos** on a person's page. When some of their photos look different from the rest, a note offers to check them, one group at a time: "Yes, {name}", "Not {name}" or Skip. Tap a face to leave it out of the answer, or tap its eye to see it in its photo. Both answers are remembered, and photos you take off wait in "Who is this?" to be named.
