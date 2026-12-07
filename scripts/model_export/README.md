@@ -59,5 +59,6 @@ weights with `weights_only=True` and `strict=True`, and is run with `python -I`.
 
 Upload the files as attachments of a new Release tag (e.g. `models-v2`), update the URLs,
 sizes and SHA-256s in `ON_DEMAND_MODELS`, and ship an app update. Never replace a file
-inside an existing tag. `scripts/create_release.py` refuses to release while any model URL
-needs a login (the repo stays private until it is stable).
+inside an existing tag, and never mark a models release as the latest (the app's updater reads
+the latest release). A public app release stops if any model can't be downloaded without a
+login: the pipeline runs `check_on_demand_models_public` from `scripts/create_release.py`.

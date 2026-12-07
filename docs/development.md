@@ -118,7 +118,7 @@ The app is meant to be installed on an external drive, with the library in `data
    ```
    The installer is written to `src-tauri/target/release/bundle/nsis/`.
 
-The old-photo models are served from this repository's GitHub release `models-v1`. That download only works for other people once the repository is public. How the models are made: [scripts/model_export/README.md](../scripts/model_export/README.md).
+The old-photo models are served from this repository's GitHub release `models-v1`; never mark that release as the latest. How the models are made: [scripts/model_export/README.md](../scripts/model_export/README.md).
 
 ## Continuous integration
 
@@ -131,7 +131,7 @@ To preview or apply a version number locally:
 
 ```powershell
 python scripts/release_version.py detect --bump patch
-python scripts/release_version.py sync --version 0.3.2 --current-version 0.3.1
+python scripts/release_version.py sync --version 1.2.1 --current-version 1.2.0
 ```
 
 **After a public release**, bring the repository in line in a small pull request: the pipeline stamps the build with the new version but doesn't commit it. Run `sync` with `--current-version` (without it the script reads the old version from the newest tag, which after a release is already the new one, and changes nothing), and move the changelog's Unreleased notes under `## [<version>] - <date>`.

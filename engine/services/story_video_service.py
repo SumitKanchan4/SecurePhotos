@@ -3,7 +3,8 @@
 A story becomes an MP4 the way the player shows it: each photo for the mood's time (3.5 to 5.5 s,
 as in StoryPlayerModal), a slow zoom (in, then out, taking turns), a one-second cross-fade, and
 the story's music fading in at the start and out at the end. Measured on the owner's laptop
-(Ryzen 7 5700U, all cores): a 12-photo, 61 s story at 1080p took 26 s and made 16.6 MB.
+(Ryzen 7 5700U): FFmpeg takes about 28 s for a 12-photo, 55 s story at 1080p with the smooth
+zoom (18 s with the old zoompan, 2026-12-06).
 
 - Each photo is first laid out on a 16:9 frame (Pillow): wide photos fill it; others are shown
   whole over a blurred, darker copy of themselves, so tall phone photos keep their heads. A
