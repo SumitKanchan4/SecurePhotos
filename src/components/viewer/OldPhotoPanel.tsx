@@ -207,16 +207,18 @@ export const BeforeAfter: React.FC<{
   return (
     <div
       className="ba-stage"
-      ref={boxRef}
       onPointerDown={(e) => {
         dragging.current = true;
-        (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
         move(e.clientX);
       }}
       onPointerMove={(e) => dragging.current && move(e.clientX)}
       onPointerUp={() => (dragging.current = false)}
+      onPointerCancel={() => (dragging.current = false)}
     >
-      <div className="ba-frame">
+      {/* The line is placed within the photo, so the pointer is measured against the photo too
+          (not the wider stage, which made the line drift away from it). */}
+      <div className="ba-frame" ref={boxRef}>
         <img src={before} alt="Before" className="ba-img" draggable={false} />
         <img
           src={after}
@@ -252,6 +254,9 @@ export const BeforeAfter: React.FC<{
           );
         })}
         <div className="ba-divider" style={{ left: `${split}%` }}>
+          {/* For the keyboard only (arrow keys). The mouse is followed by the stage: when this
+              44 px input took clicks too, it spread 0-100% over its own width, so the line
+              jumped and shook (owner, 2026-12-06). */}
           <input
             type="range"
             min={0}
