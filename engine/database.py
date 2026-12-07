@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS photos (
     size_choice TEXT,               -- T40: 'auto' | '2k' | '4k' | '8k' chosen for this photo alone; NULL = Settings' Photo size
     both_kept INTEGER NOT NULL DEFAULT 0, -- T46: on a copy: the user chose Keep both, so its original is a tile of its own
     size_queued TEXT,               -- T47: '2k' | '4k' | '8k' chosen for this photo, waiting to be enlarged with AI
-    size_ai INTEGER NOT NULL DEFAULT 0 -- T47: its size was made with the AI enlarger
+    size_ai INTEGER NOT NULL DEFAULT 0, -- T47: its size was made with the AI enlarger
+    source_state TEXT               -- T62: the file it was imported from: NULL still there (or not looked at), 'gone', 'changed', 'recycled', 'deleted'
 );
 
 -- ── 2. Albums Table ──────────────────────────────────────────────────────────
@@ -902,6 +903,10 @@ async def run_migrations(db_path: Optional[Path] = None) -> None:
             await conn.execute("ALTER TABLE photos ADD COLUMN size_queued TEXT;")
         if "size_ai" not in existing_photo_cols:
             await conn.execute("ALTER TABLE photos ADD COLUMN size_ai INTEGER NOT NULL DEFAULT 0;")
+        # T62: what became of the file each photo was imported from (Dashboard › Already imported),
+        # so files found gone or changed, or already removed, stop counting.
+        if "source_state" not in existing_photo_cols:
+            await conn.execute("ALTER TABLE photos ADD COLUMN source_state TEXT;")
 
         # Owner feedback 2026-11-18: the grid shows each video's length. NULL = not measured yet
         # (filled once in the background); 0 = unknown.

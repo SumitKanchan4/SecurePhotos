@@ -47,7 +47,13 @@ says so and names the task in `.agents/plans/feedback-backlog.md`; don't describ
 ## 4. Imports copy into the library
 - An import always copies into the library (`ingest_single_photo`); the original is removed
   only if the user turns on "Remove the originals after importing", and only after the copy is
-  checked. Nothing outside the library is changed.
+  checked.
+- Outside the library, nothing else is changed, except one thing the user asks for: Dashboard ›
+  Already imported (T62, `engine/services/source_cleanup.py`) removes files already imported
+  from their old folders, only after checking each one is exactly as imported (the SHA-256 saved
+  at import) and that the library still has its copy, and only after asking. Files go to the
+  Recycle Bin unless the user chooses "permanently" or the drive has none (the question says so);
+  files in OneDrive and other cloud folders are left alone.
 
 ## 5. The engine is reachable only by the app
 - It listens on 127.0.0.1 on a port chosen at start-up, never on the network.

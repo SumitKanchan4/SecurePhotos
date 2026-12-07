@@ -5,7 +5,7 @@
  * Settings › Storage). Below it, tiles about the library itself: On this day, Just added, Brought
  * back, People and Your year, each left out when it has nothing to show. Worth doing lists the
  * jobs that free space, biggest first. Duplicates, What to keep and Big videos open as their own
- * pages with a way back.
+ * pages with a way back. Already imported (T62) removes files already imported from their old folders.
  */
 import React, { useCallback, useEffect, useState } from "react";
 import { ChevronRight, HardDrive, ImageDown, RefreshCw, Sparkles } from "lucide-react";
@@ -19,6 +19,7 @@ import { VideoOptimizerView } from "./VideoOptimizerView";
 import { greeting, justAddedLine, librarySentence, oldOriginalsNote, savedPill, spaceCard, storageLine, worthDoing } from "./dashboard/dashFormat";
 import type { Highlights, OldOriginalsCleanup, OptimizeSummary, SpaceSummary, WorthJob } from "./dashboard/dashFormat";
 import { BroughtBackTile, OnThisDayTile, OptimizePhotosCard, PeopleTile, WorthDoing, YearTile } from "./dashboard/DashTiles";
+import { ImportedFilesCard } from "./dashboard/ImportedFilesCard";
 import { usePhotoFocus } from "../hooks/usePhotoFocus";
 import { focusStyle } from "../utils/photoFocus";
 
@@ -282,7 +283,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <WorthDoing
         jobs={jobs}
         onOpen={openJob}
-        extra={<OptimizePhotosCard summary={optimize} onChanged={refreshAfterOptimize} />}
+        extra={
+          <>
+            <OptimizePhotosCard summary={optimize} onChanged={refreshAfterOptimize} />
+            {/* T62: frees space where the files are, so it isn't added to the total above. */}
+            <ImportedFilesCard onChanged={load} />
+          </>
+        }
         extraBytes={optimize && !optimize.running ? optimize.frees_bytes : 0}
       />
     </div>

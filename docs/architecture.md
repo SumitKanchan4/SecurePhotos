@@ -93,6 +93,7 @@ flowchart TD
 ```
 
 - An import always copies into the library; there is no "use in place" mode. One import runs at a time.
+- **Files already imported** (T62, `engine/services/source_cleanup.py`): each row keeps where its file came from (`original_path`) and the ID of that disk (`volume_uuid`). Dashboard › Already imported counts the files still in their folders on the disks connected now, matched by disk ID: another computer's imports never show, a memory card is found at whatever letter it has now, and an ID two connected drives share (Google Drive gives every account the same one) is left out. Files inside the library, in OneDrive and other cloud folders (`recycle_bin.in_synced_folder`), or of photos in Trash are never offered. Remove… checks each file against the SHA-256 saved at import and that the library still has its copy, then asks. Files go to the Recycle Bin (`engine/services/recycle_bin.py`) only after checking the drive has one and it has room, because Windows otherwise deletes its oldest items for good; without room the question offers "Delete permanently" instead. A drive with no Recycle Bin (memory cards, USB sticks) deletes permanently, and the question says so in red. `source_state` records files found gone or changed, and those removed, so they stop counting. Removing waits for any import to finish.
 - Each new photo then goes through the after-import process (3.2).
 
 ### 3.2 After an import
@@ -231,7 +232,7 @@ sequenceDiagram
 
 ### 3.8 The Dashboard
 
-The Dashboard reads, it never changes anything. Besides the counts (`GET /api/system/dashboard`) and the jobs' own summaries, one call, `GET /api/system/highlights` (`engine/services/highlights.py`), gives every tile what it shows:
+The tiles only read. Two Worth doing cards change things, each only after a question: Optimize photos (3.4) and Already imported (3.1). Besides the counts (`GET /api/system/dashboard`) and the jobs' own summaries, one call, `GET /api/system/highlights` (`engine/services/highlights.py`), gives every tile what it shows:
 
 - **On this day:** this week (3 days either side of today) in the earlier year with the most photos, using the same photo rules as the "On this day" stories, and that story's id when it exists.
 - **Just added:** photos and videos added today, since local midnight (improved copies are not imports), and how many are still being prepared. Shown as one line under the newest photos, not as a tile.
