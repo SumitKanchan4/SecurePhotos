@@ -492,6 +492,21 @@ CREATE TABLE IF NOT EXISTS person_face_confirmations (
     PRIMARY KEY (person_id, face_id)
 );
 
+-- Check faces on a "Who is this?" card (T63, 2026-12-08). One answer is one split: side 0 holds
+-- the faces left on the card, sides 1, 2, ... the cards the faces taken out went to (a set the
+-- engine sorted out shares one; a face picked by hand has its own). Grouping never puts faces
+-- from two sides of a split in one group, and "Same person?" never offers one side to a person
+-- named from another. Side 0 faces count as checked: "May be two people" ignores them. Stored per
+-- face because group ids change; the answer moves with a face when its photo is scanned again.
+CREATE TABLE IF NOT EXISTS face_splits (
+    split_id INTEGER NOT NULL,
+    face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
+    side INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (split_id, face_id)
+);
+CREATE INDEX IF NOT EXISTS idx_face_splits_face ON face_splits(face_id);
+
 -- ── 21. Self-Healing Relational Cascade Triggers ────────────────────────────
 -- Automatically purge video queue item when parent photo is deleted anywhere
 CREATE TRIGGER IF NOT EXISTS trg_photos_delete_purge_video_queue

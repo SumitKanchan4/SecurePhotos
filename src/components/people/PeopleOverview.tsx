@@ -7,14 +7,17 @@
  * tagged. A name that matches someone already named adds the group to that person.
  * Each card shows the group's main face and up to three others, as different from each
  * other as possible, so a group that holds two people shows it before it is named (T50).
+ * "Check faces" (T63) sorts a group's faces into this person and not, and takes the second row
+ * out of the group; a card says "May be two people" when the engine sees another person in it.
  * Split out of PeopleView.tsx (Q5); the person page stays there.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, MoreHorizontal, Users, X } from "lucide-react";
+import { AlertTriangle, Loader2, MoreHorizontal, Users, X } from "lucide-react";
 import type { FaceScanStatus, MergeSuggestion, PersonItem, UnlabeledClusterItem } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import { InlineSearch } from "../ui/InlineSearch";
 import { apiFetch, getApiUrl } from "../../services/api";
+import { GroupCheckDialog, groupCheckDone, type GroupCheckResult } from "./GroupCheck";
 import { NameCombobox } from "./NameCombobox";
 import { RELATIONSHIPS } from "./peopleFormat";
 
@@ -121,6 +124,8 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   // The "Who is this?" card whose × menu is open (T54).
   const [hidingCluster, setHidingCluster] = useState<string | null>(null);
+  // The "Who is this?" card whose faces are being checked (T63).
+  const [checkingCluster, setCheckingCluster] = useState<string | null>(null);
 
   const loadSuggestions = useCallback(async () => {
     try {
@@ -221,6 +226,23 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
       setBusyCluster(null);
     }
   };
+
+  // T63: the faces taken out left the group. A name already typed stays with the card, whose
+  // id changes when its oldest face was taken out.
+  const groupChecked = async (cluster: UnlabeledClusterItem, result: GroupCheckResult) => {
+    setCheckingCluster(null);
+    const moveKey = <T,>(prev: Record<string, T>) => {
+      if (result.cluster_id === cluster.cluster_id || !(cluster.cluster_id in prev)) return prev;
+      const next = { ...prev, [result.cluster_id]: prev[cluster.cluster_id] };
+      delete next[cluster.cluster_id];
+      return next;
+    };
+    setDrafts(moveKey);
+    setRelations(moveKey);
+    showToast(groupCheckDone(result), "success");
+    await onRefresh();
+  };
+  const checking = clusters.find((c) => c.cluster_id === checkingCluster) ?? null;
 
   const nothingYet = !isLoading && people.length === 0 && clusters.length === 0;
   const searching = searchQuery.trim().length > 0;
@@ -418,6 +440,18 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                                 <Face faceId={faceId} size={30} />
                               </button>
                             ))}
+                            {/* T63: sort the faces before naming; the hint when the engine sees two people. */}
+                            <button
+                              type="button"
+                              className={cluster.may_be_two ? "people-check-faces is-warning" : "people-check-faces"}
+                              aria-label={cluster.may_be_two ? "May be two people: check the faces" : "Check faces"}
+                              title={cluster.may_be_two ? "Some faces don't look like this person. Check them before naming." : "See every face of this group"}
+                              disabled={busy}
+                              onClick={() => setCheckingCluster(cluster.cluster_id)}
+                            >
+                              {cluster.may_be_two && <AlertTriangle size={12} aria-hidden="true" />}
+                              {cluster.may_be_two ? "May be two people" : "Check faces"}
+                            </button>
                           </div>
                         )}
                         <NameCombobox
@@ -487,6 +521,14 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                   );
                 })}
               </div>
+              {checking && (
+                <GroupCheckDialog
+                  cluster={checking}
+                  onClose={() => setCheckingCluster(null)}
+                  onSaved={(result) => groupChecked(checking, result)}
+                  onInspectFace={onInspectFace}
+                />
+              )}
               {clusters.length > WHO_IS_THIS_PREVIEW && (
                 <button type="button" className="people-secondary-btn people-show-all" onClick={() => setShowAllUnnamed((v) => !v)}>
                   {showAllUnnamed ? "Show fewer" : `Show all ${clusters.length.toLocaleString()}`}

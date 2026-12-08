@@ -3,8 +3,11 @@
  * list, it suggests the people already named with their face, under Family, Friends, Relatives,
  * Colleagues and Acquaintances, A to Z within each (people/peopleFormat.ts). Typing narrows the
  * list; ↑ / ↓ and Enter pick a name, Escape closes the list, and a new name is simply typed.
+ *
+ * T64 (owner, 2026-12-08): the highlighted name is a position in the list, and typing shortens
+ * the list. The position is dropped as the text changes, and never read past the list's end.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { PersonItem } from "../../types";
 import { Face } from "./PeopleOverview";
 import { suggestNames } from "./peopleFormat";
@@ -30,8 +33,8 @@ export const NameCombobox: React.FC<NameComboboxProps> = ({ id, caption, label, 
   const typedExisting = people.some((p) => p.name.toLowerCase() === value.trim().toLowerCase());
   const shown = open && !disabled && options.length > 0 && !typedExisting;
   const listId = `${id}-names`;
-
-  useEffect(() => setActive(-1), [value]);
+  // The highlighted name, if it is still in the list (the text can change from outside too).
+  const current = active < options.length ? active : -1;
 
   const pick = (person: PersonItem) => {
     onChange(person.name);
@@ -43,13 +46,13 @@ export const NameCombobox: React.FC<NameComboboxProps> = ({ id, caption, label, 
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setOpen(true);
-      setActive((i) => Math.min(i + 1, options.length - 1));
+      setActive(Math.min(current + 1, options.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && shown && active >= 0) {
+      setActive(Math.max(current - 1, 0));
+    } else if (e.key === "Enter" && shown && current >= 0) {
       e.preventDefault(); // Picks the name instead of saving the card.
-      pick(options[active]);
+      pick(options[current]);
     } else if (e.key === "Escape" && shown) {
       e.stopPropagation();
       setOpen(false);
@@ -66,7 +69,7 @@ export const NameCombobox: React.FC<NameComboboxProps> = ({ id, caption, label, 
           aria-expanded={shown}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={shown && active >= 0 ? `${listId}-${options[active].id}` : undefined}
+          aria-activedescendant={shown && current >= 0 ? `${listId}-${options[current].id}` : undefined}
           autoComplete="off"
           placeholder="Add a name"
           value={value}
@@ -75,6 +78,7 @@ export const NameCombobox: React.FC<NameComboboxProps> = ({ id, caption, label, 
           onBlur={() => setOpen(false)}
           onChange={(e) => {
             onChange(e.target.value);
+            setActive(-1);
             setOpen(true);
           }}
           onKeyDown={onKeyDown}
@@ -95,8 +99,8 @@ export const NameCombobox: React.FC<NameComboboxProps> = ({ id, caption, label, 
                     key={person.id}
                     id={`${listId}-${person.id}`}
                     role="option"
-                    aria-selected={index === active}
-                    className={index === active ? "people-suggest-option is-active" : "people-suggest-option"}
+                    aria-selected={index === current}
+                    className={index === current ? "people-suggest-option is-active" : "people-suggest-option"}
                     onMouseEnter={() => setActive(index)}
                     onClick={() => pick(person)}
                   >

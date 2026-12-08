@@ -17,6 +17,14 @@ from engine.database import get_db_connection
 from engine.config import resolve_media_path
 from engine.services.face_clustering_service import varied_faces
 from engine.services.face_recognition_service import get_face_thumbnails_dir
+from engine.services.group_check_service import (
+    GroupChanged,
+    NothingLeft,
+    checked_faces,
+    load_group_check,
+    save_group_check,
+    sort_rows,
+)
 from engine.services.people_merge_service import load_merge_inputs, rank_merge_suggestions
 from engine.services.person_check_service import (
     confirm_faces,
@@ -53,6 +61,21 @@ class UnlabeledClusterResponse(BaseModel):
     face_count: int
     medoid_face_id: Optional[int] = None
     anchor_face_ids: List[int] = []
+    # T63: part of the group looks like someone else ("May be two people").
+    may_be_two: bool = False
+
+
+class GroupCheckResponse(BaseModel):
+    """A group's faces for Check faces (T63): like the main face, and looking like someone else."""
+    cluster_id: str
+    main_face_id: int
+    like: List[int]
+    different: List[int]
+
+
+class GroupCheckAnswer(BaseModel):
+    """The faces that aren't this person; none means the faces are all one person."""
+    apart: List[int] = []
 
 
 class TagClusterRequest(BaseModel):
@@ -186,6 +209,7 @@ async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
         ) as cursor:
             clusters_meta = await cursor.fetchall()
 
+        checked = await checked_faces(conn)
         results = []
         for c in clusters_meta:
             cluster_id = c["cluster_id"]
@@ -221,6 +245,7 @@ async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
             ) as a_cur:
                 anchor_rows = await a_cur.fetchall()
             anchor_face_ids = _varied_anchor_faces(anchor_rows)
+            _, different = sort_rows(anchor_rows, checked)
 
             results.append(
                 UnlabeledClusterResponse(
@@ -229,6 +254,7 @@ async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
                     face_count=face_count,
                     medoid_face_id=medoid_face_id,
                     anchor_face_ids=anchor_face_ids,
+                    may_be_two=bool(different),
                 )
             )
 
@@ -631,6 +657,48 @@ async def dismiss_unlabeled_cluster(cluster_id: str, reason: str = NOT_A_FACE) -
         for r in rows:
             (thumbnails_dir / f"{r['id']}.webp").unlink(missing_ok=True)
         return {"status": "dismissed", "cluster_id": cluster_id, "faces_removed": deleted_count}
+    finally:
+        await conn.close()
+
+
+@router.get("/clusters/{cluster_id}/check", response_model=GroupCheckResponse, status_code=status.HTTP_200_OK)
+async def get_group_check(cluster_id: str) -> GroupCheckResponse:
+    """Check faces (T63): the group's faces, sorted into like the main face and someone else."""
+    conn = await get_db_connection()
+    try:
+        found = await load_group_check(conn, cluster_id)
+    finally:
+        await conn.close()
+    if found is None:
+        raise HTTPException(status_code=404, detail="This group has no faces to check.")
+    return GroupCheckResponse(**found)
+
+
+@router.post("/clusters/{cluster_id}/check", status_code=status.HTTP_200_OK)
+async def answer_group_check(cluster_id: str, payload: GroupCheckAnswer) -> dict:
+    """Takes the faces that aren't this person out of the group (remembered; they are grouped
+    again among themselves), or, with none, marks the faces as one person. Returns the card's
+    group and photo count, and the groups the faces taken out went to."""
+    conn = await get_db_connection()
+    try:
+        if not conn.in_transaction:
+            await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            saved = await save_group_check(conn, cluster_id, payload.apart)
+        except GroupChanged:
+            await conn.rollback()
+            raise HTTPException(status_code=409, detail="This group changed. Look at it again.")
+        except NothingLeft:
+            await conn.rollback()
+            raise HTTPException(status_code=400, detail="Leave at least one face on the card.")
+        await conn.commit()
+        taken_out = saved["apart_cluster_ids"]
+        return {
+            "cluster_id": saved["cluster_id"],
+            "photo_count": await _library_photo_count(conn, "cluster_id", saved["cluster_id"]),
+            "apart_cluster_ids": taken_out,
+            "apart_photo_count": sum([await _library_photo_count(conn, "cluster_id", c) for c in taken_out]),
+        }
     finally:
         await conn.close()
 

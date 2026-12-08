@@ -92,12 +92,28 @@ def _stored_box(row) -> tuple:
     return (x, y, x + w, y + h)
 
 
+def _overlapping(box, rows, claimed: set):
+    """The unclaimed row whose face box overlaps ``box`` enough to be the same face, claimed."""
+    best, best_iou = None, 0.0
+    for r in rows:
+        if r["id"] in claimed:
+            continue
+        overlap = _iou(box, _stored_box(r))
+        if overlap > best_iou:
+            best, best_iou = r, overlap
+    if best is None or best_iou < NAME_CARRY_OVER_IOU:
+        return None
+    claimed.add(best["id"])
+    return best
+
+
 async def save_scanned_faces(conn, photo_id: int, faces: list, thumbnails_dir: Path) -> Tuple[int, List[int]]:
     """Replaces a photo's faces with a fresh scan without losing names.
 
     - Each new face inherits the person of the best-overlapping existing *named*
       face (IoU >= ``NAME_CARRY_OVER_IOU``); that old face is replaced.
-    - Unnamed old faces are replaced.
+    - Unnamed old faces are replaced. A Check faces answer (T63) moves to the new face
+      that overlaps the old one the same way.
     - A named old face with no match is kept with its person. If it came from an
       older model, its embedding is cleared and it's marked ``unmatched-legacy``,
       so fingerprints from different models are never compared.
@@ -125,6 +141,13 @@ async def save_scanned_faces(conn, photo_id: int, faces: list, thumbnails_dir: P
         dismissed = [_stored_box(r) for r in await cur.fetchall()]
     named = [r for r in existing if r["person_id"] is not None]
     claimed: set = set()
+    # Check faces answers (T63) follow their face too, named or not.
+    async with conn.execute(
+        "SELECT DISTINCT s.face_id FROM face_splits s JOIN faces f ON f.id = s.face_id WHERE f.photo_id = ?;", (photo_id,)
+    ) as cur:
+        with_split = {r["face_id"] for r in await cur.fetchall()}
+    unnamed_with_split = [r for r in existing if r["person_id"] is None and r["id"] in with_split]
+    split_claimed: set = set()
     to_delete = [r["id"] for r in existing if r["person_id"] is None]
     inserted = 0
 
@@ -166,6 +189,9 @@ async def save_scanned_faces(conn, photo_id: int, faces: list, thumbnails_dir: P
             await conn.execute(
                 "UPDATE OR IGNORE person_face_confirmations SET face_id = ? WHERE face_id = ?;", (cursor.lastrowid, best["id"])
             )
+        old = best if person_id is not None else _overlapping(new_box, unnamed_with_split, split_claimed)
+        if old is not None and old["id"] in with_split:
+            await conn.execute("UPDATE OR IGNORE face_splits SET face_id = ? WHERE face_id = ?;", (cursor.lastrowid, old["id"]))
         inserted += 1
 
     for r in named:
