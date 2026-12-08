@@ -9,9 +9,12 @@ Before naming, the owner can now check a group's faces. They come sorted into th
 main face and the ones that look like someone else, found with a stricter rule used only inside
 this one group (:data:`CHECK_GROUP_SIMILARITY`). A stricter rule for the whole library was
 measured and turned down: the owner's named people broke into 82 groups instead of 46, and no
-fewer groups mixed two of them. The owner moves faces between the two rows and keeps the second
-row apart: it becomes its own card, and the split is remembered (``face_splits``) so regrouping
-never joins the two sides again. A card whose group holds such a second set shows
+fewer groups mixed two of them. The owner moves faces between the two rows (each face shows an
+× to take it out) and takes the second row out of the group. The faces taken out aren't assumed
+to be one person (owner, 2026-12-08: in a group of four, two were one person and the other two
+were not): a set the engine sorted out stays together on one card, and every face picked by hand
+gets a card of its own. The split is remembered (``face_splits``, one side per card) so
+regrouping never joins any two sides again. A card whose group holds a second set shows
 "May be two people".
 """
 
@@ -45,6 +48,18 @@ class NothingLeft(Exception):
     """Every face was sent: at least one has to stay on the card."""
 
 
+def second_sets(embeddings: np.ndarray, photo_ids: Sequence[int], main: int = 0) -> List[List[int]]:
+    """Sets of a group's faces that look like someone else than the main face, largest first.
+
+    The group is grouped again with :data:`CHECK_GROUP_SIMILARITY`; every set without the main
+    face that holds at least :data:`MIN_SECOND_SET` faces counts (as sorted indices).
+    """
+    if len(embeddings) < 1 + MIN_SECOND_SET:
+        return []
+    parts = cluster_embeddings(embeddings, photo_ids=list(photo_ids), group_similarity=CHECK_GROUP_SIMILARITY)
+    return [sorted(p) for p in sorted(parts, key=len, reverse=True) if main not in p and len(p) >= MIN_SECOND_SET]
+
+
 def sort_group(
     embeddings: np.ndarray,
     photo_ids: Sequence[int],
@@ -53,10 +68,10 @@ def sort_group(
 ) -> Tuple[List[int], List[int]]:
     """Sorts one group's faces into (like the main face, looks like someone else), as indices.
 
-    The group is grouped again with :data:`CHECK_GROUP_SIMILARITY`. Every set without the main
-    face that holds at least :data:`MIN_SECOND_SET` faces the owner hasn't already checked goes
-    to the second row, largest set first. Everything else stays with the main face, in the
-    order given (the clearest first), so a face is only moved when a whole set looks different.
+    Every :func:`second_sets` set with at least :data:`MIN_SECOND_SET` faces the owner hasn't
+    already checked goes to the second row, largest set first. Everything else stays with the
+    main face, in the order given (the clearest first), so a face is only moved when a whole set
+    looks different.
 
     Args:
         embeddings: (N, D) L2-normalised embeddings of the group's faces.
@@ -64,20 +79,14 @@ def sort_group(
         main: Index of the face the card shows big.
         checked: Indices of faces the owner already left on a card after checking it.
     """
-    n = len(embeddings)
-    if n < 1 + MIN_SECOND_SET:
-        return list(range(n)), []
-    parts = cluster_embeddings(embeddings, photo_ids=list(photo_ids), group_similarity=CHECK_GROUP_SIMILARITY)
     done: Set[int] = set(checked) | {main}
     different: List[int] = []
-    for part in sorted(parts, key=len, reverse=True):
-        if main in part:
-            continue
-        open_faces = [i for i in part if i not in done]
+    for found in second_sets(embeddings, photo_ids, main):
+        open_faces = [i for i in found if i not in done]
         if len(open_faces) >= MIN_SECOND_SET:
-            different.extend(sorted(open_faces))
+            different.extend(open_faces)
     moved = set(different)
-    like = [main] + [i for i in range(n) if i != main and i not in moved]
+    like = [main] + [i for i in range(len(embeddings)) if i != main and i not in moved]
     return like, different
 
 
@@ -159,12 +168,32 @@ async def _regroup_part(conn, face_ids: List[int]) -> str:
     return cluster_id
 
 
+def _taken_out_cards(rows, apart_ids: Set[int]) -> List[List[int]]:
+    """How the faces taken out are put on cards: largest first, as face ids.
+
+    The faces of one set the engine sorted out (:func:`second_sets`) stay together: it found them
+    alike enough to be one person. Every face the owner picked by hand gets a card of its own,
+    even when the library's rule finds two of them alike: they were in this group because they
+    looked alike, and the owner said they aren't this person, nothing more.
+    """
+    cards: List[List[int]] = []
+    arr = _vectors(rows)
+    if arr is not None:
+        for found in second_sets(arr, [row["photo_id"] for row in rows], 0):
+            together = [rows[i]["id"] for i in found if rows[i]["id"] in apart_ids]
+            if together:
+                cards.append(together)
+    placed = {face_id for card in cards for face_id in card}
+    return sorted(cards, key=len, reverse=True) + [[face_id] for face_id in sorted(apart_ids - placed)]
+
+
 async def save_group_check(conn, cluster_id: str, apart: Sequence[int]) -> Dict:
     """Saves the owner's answer for one group. The caller commits.
 
-    ``apart`` are the faces that are someone else. They become a group of their own and the
-    split is remembered. With none, the owner said the faces are one person: they are marked as
-    checked, so "May be two people" doesn't come back for them.
+    ``apart`` are the faces that aren't this person. They are taken out of the group onto cards
+    of their own (:func:`_taken_out_cards`), and the split is remembered with one side per card,
+    so no regrouping joins them back or to each other. With none, the owner said the faces are
+    one person: they are marked as checked, so "May be two people" doesn't come back for them.
 
     Raises:
         GroupChanged: A face sent isn't one the card shows (any more), or the card is gone.
@@ -178,18 +207,19 @@ async def save_group_check(conn, cluster_id: str, apart: Sequence[int]) -> Dict:
     if apart_ids == shown:
         raise NothingLeft()
 
+    cards = _taken_out_cards(rows, apart_ids)
+    side_of = {face_id: number for number, card in enumerate(cards, start=1) for face_id in card}
     async with conn.execute("SELECT COALESCE(MAX(split_id), 0) + 1 FROM face_splits;") as cur:
         split_id = (await cur.fetchone())[0]
     await conn.executemany(
         "INSERT OR IGNORE INTO face_splits (split_id, face_id, side) VALUES (?, ?, ?);",
-        [(split_id, face_id, 1 if face_id in apart_ids else 0) for face_id in sorted(shown)],
+        [(split_id, face_id, side_of.get(face_id, 0)) for face_id in sorted(shown)],
     )
     if not apart_ids:
-        return {"cluster_id": cluster_id, "apart_cluster_id": None}
+        return {"cluster_id": cluster_id, "apart_cluster_ids": []}
 
     # Every other face of the group stays with the card: named, blurry and vault faces too.
     async with conn.execute("SELECT id FROM faces WHERE cluster_id = ? ORDER BY id;", (cluster_id,)) as cur:
         staying = [row["id"] for row in await cur.fetchall() if row["id"] not in apart_ids]
     kept_cluster = await _regroup_part(conn, staying)
-    apart_cluster = await _regroup_part(conn, sorted(apart_ids))
-    return {"cluster_id": kept_cluster, "apart_cluster_id": apart_cluster}
+    return {"cluster_id": kept_cluster, "apart_cluster_ids": [await _regroup_part(conn, card) for card in cards]}

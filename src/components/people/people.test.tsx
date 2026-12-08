@@ -224,34 +224,34 @@ describe("PeopleOverview", () => {
     expect(within(card("Name for this face (1 photo)")).queryByRole("button", { name: /check/i })).toBeNull();
   });
 
-  it("sorts a group's faces into this person and someone else, and keeps the second apart (T63)", async () => {
+  it("sorts a group's faces into this person and not, and takes the second row out of the group (T63)", async () => {
     const mixed: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 6, face_count: 6, medoid_face_id: 600, anchor_face_ids: [600, 601, 603, 605], may_be_two: true };
     const calls = mockEngine({
       "GET /api/people/merge-suggestions": [],
       "GET /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", main_face_id: 600, like: [600, 601, 602], different: [603, 604, 605] },
-      "POST /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", photo_count: 4, apart_cluster_id: "cluster_604", apart_photo_count: 2 },
+      "POST /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", photo_count: 4, apart_cluster_ids: ["cluster_604"], apart_photo_count: 2 },
     });
     const { onRefresh, onInspectFace } = renderOverview({ clusters: [mixed] });
     fireEvent.click(screen.getByRole("button", { name: "May be two people: check the faces" }));
     const dialog = await screen.findByRole("dialog", { name: "Who is in this group?" });
     const like = await within(dialog).findByRole("region", { name: /This person/ });
-    const apart = within(dialog).getByRole("region", { name: /Someone else/ });
+    const apart = within(dialog).getByRole("region", { name: /Not this person/ });
     expect(like).toHaveTextContent("3 photos");
-    expect(apart).toHaveTextContent("3 photos · get their own card");
+    expect(apart).toHaveTextContent("3 photos · taken out of this group");
     // The big face stays on the card: it has no move button, only its eye.
-    expect(within(like).getAllByRole("button", { name: "Move to Someone else" })).toHaveLength(2);
+    expect(within(like).getAllByRole("button", { name: "Take this face out" })).toHaveLength(2);
     fireEvent.click(within(like).getAllByRole("button", { name: "See this face in its photo" })[0]);
     expect(onInspectFace).toHaveBeenCalledWith(600);
 
     // One face of the second row is this person after all.
-    fireEvent.click(within(apart).getAllByRole("button", { name: "Move back to This person" })[0]);
+    fireEvent.click(within(apart).getAllByRole("button", { name: "Put this face back" })[0]);
     expect(like).toHaveTextContent("4 photos");
     await act(async () => {
-      fireEvent.click(within(dialog).getByRole("button", { name: "Keep 2 photos apart" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Take out 2 photos" }));
     });
     const post = calls.find((c) => c.init?.method === "POST" && c.url.endsWith("/api/people/clusters/cluster_6/check"))!;
     expect(JSON.parse(String(post.init?.body))).toEqual({ apart: [604, 605] });
-    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("2 photos now have their own card.", "success");
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Took 2 photos out of this group. They wait in Who is this? to be named.", "success");
     expect(onRefresh).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -270,7 +270,7 @@ describe("PeopleOverview", () => {
         posts += 1;
         return posts === 1
           ? new Response(JSON.stringify({ detail: "changed" }), { status: 409 })
-          : { cluster_id: "cluster_6", photo_count: 3, apart_cluster_id: null, apart_photo_count: 0 };
+          : { cluster_id: "cluster_6", photo_count: 3, apart_cluster_ids: [], apart_photo_count: 0 };
       },
     });
     renderOverview({ clusters: [group] });
@@ -288,7 +288,9 @@ describe("PeopleOverview", () => {
     const last = calls.filter((c) => c.init?.method === "POST").pop()!;
     expect(JSON.parse(String(last.init?.body))).toEqual({ apart: [] });
     expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Marked as one person.", "success");
-    expect(groupCheckDone({ cluster_id: "c", photo_count: 1, apart_cluster_id: "d", apart_photo_count: 1 })).toBe("1 photo now has its own card.");
+    expect(groupCheckDone({ cluster_id: "c", photo_count: 1, apart_cluster_ids: ["d"], apart_photo_count: 1 })).toBe(
+      "Took 1 photo out of this group. It waits in Who is this? to be named.",
+    );
   });
 
   it("closes Check faces with Escape or Cancel without saving (T63)", async () => {

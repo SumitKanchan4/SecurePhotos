@@ -5,7 +5,7 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 ## Unreleased
 
 ### People
-- **Check faces before you name a group.** A group could reach a second person through faces in between, and naming it named them all. Each "Who is this?" card now has **Check faces**: every face of the group, sorted into the faces like the card's face and the ones that look like someone else. Tap a face to move it to the other row, then **Keep apart**: those faces get a card of their own, and they are never grouped together again, not even after new imports. If the faces are all one person, say so and the card stops asking.
+- **Check faces before you name a group.** A group could reach other people through faces in between, and naming it named them all. Each "Who is this?" card now has **Check faces**: every face of the group, sorted into the faces like the card's face and the ones that aren't. Tap the × on a face to move it to the other row, then **Take out**: those faces leave the group and wait in "Who is this?" to be named. Faces the app sorted out together stay on one card; each face you pick yourself gets a card of its own. They are never grouped back in, not even after new imports. If the faces are all one person, say so and the card stops asking.
 - **"May be two people"** shows on a card when part of its group looks like someone else, so you know to check it before naming.
 - **Naming no longer breaks the People screen** when you look through the name list with ↑ / ↓ and then type.
 

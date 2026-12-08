@@ -1,9 +1,9 @@
 """Check faces on a "Who is this?" card (owner report 2026-12-08, T63).
 
 A group reached a second person through a face in between, and naming it would have named both.
-Covers the stricter sorting inside one group, the "May be two people" hint, keeping faces apart
-(remembered by every later regrouping and by "Same person?"), "all one person", and the answer
-following its face when the photo is scanned again.
+Covers the stricter sorting inside one group, the "May be two people" hint, taking faces out
+(grouped again only among themselves; remembered by every later regrouping and by "Same
+person?"), "all one person", and the answer following its face when the photo is scanned again.
 """
 
 import json
@@ -143,7 +143,7 @@ async def _cards(client) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_check_faces_keeps_the_second_person_apart_for_good():
+async def test_check_faces_takes_the_second_person_out_for_good():
     ids = await _seed_chained_group()
     a_ids, b_ids = [ids[i] for i in A], [ids[i] for i in B]
     group = f"cluster_{ids[0]}"
@@ -162,7 +162,7 @@ async def test_check_faces_keeps_the_second_person_apart_for_good():
         assert answer.json() == {
             "cluster_id": group,
             "photo_count": 7,
-            "apart_cluster_id": f"cluster_{b_ids[0]}",
+            "apart_cluster_ids": [f"cluster_{b_ids[0]}"],
             "apart_photo_count": 4,
         }
 
@@ -172,10 +172,52 @@ async def test_check_faces_keeps_the_second_person_apart_for_good():
             f"cluster_{b_ids[0]}": (4, False),
         }
 
-    # Every later regrouping (after an import or a face scan) keeps them apart.
+    # Every later regrouping (after an import or a face scan) keeps them out.
     await recluster_all_faces()
     async with _client() as client:
         assert sorted((await _cards(client)).keys()) == sorted([group, f"cluster_{b_ids[0]}"])
+
+
+@pytest.mark.asyncio
+async def test_faces_picked_by_hand_each_get_a_card_and_stay_apart():
+    """Owner, 2026-12-08: in a group of four, two were one person and the other two were not."""
+    await run_migrations()
+    a, b = unit(1), unit(2)
+    conn = await get_db_connection()
+    try:
+        await conn.execute("DELETE FROM faces;")
+        await conn.execute("DELETE FROM face_splits;")
+        same = [await _face(conn, await _photo(conn), unit(10 + i, a, 0.05), cluster_id="cluster_four") for i in range(2)]
+        # Alike to each other: the library's rule would put these two together.
+        others = [await _face(conn, await _photo(conn), unit(90 + i, b, 0.05), cluster_id="cluster_four", quality=0.5) for i in range(2)]
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    async with _client() as client:
+        check = (await client.get("/api/people/clusters/cluster_four/check")).json()
+        assert check["different"] == []  # Too few to sort out: the owner picks them.
+        res = (await client.post("/api/people/clusters/cluster_four/check", json={"apart": others})).json()
+        assert res["photo_count"] == 2 and res["apart_photo_count"] == 2
+        assert res["cluster_id"] == f"cluster_{same[0]}"
+        assert res["apart_cluster_ids"] == [f"cluster_{others[0]}", f"cluster_{others[1]}"]
+
+    # Not after the next regrouping either: not back with the two left, not with each other.
+    await recluster_all_faces()
+    async with _client() as client:
+        cards = await _cards(client)
+    assert {c: cards[c]["photo_count"] for c in cards} == {f"cluster_{same[0]}": 2, **{f"cluster_{f}": 1 for f in others}}
+
+
+@pytest.mark.asyncio
+async def test_a_sorted_out_set_stays_together_and_a_face_picked_by_hand_goes_alone():
+    ids = await _seed_chained_group()
+    a_ids, b_ids = [ids[i] for i in A], [ids[i] for i in B]
+    group = f"cluster_{ids[0]}"
+    async with _client() as client:
+        res = (await client.post(f"/api/people/clusters/{group}/check", json={"apart": b_ids + [a_ids[-1]]})).json()
+    assert res["apart_cluster_ids"] == [f"cluster_{b_ids[0]}", f"cluster_{a_ids[-1]}"]
+    assert res["photo_count"] == 6 and res["apart_photo_count"] == 5
 
 
 @pytest.mark.asyncio
@@ -184,7 +226,7 @@ async def test_all_one_person_stops_the_hint():
     group = f"cluster_{ids[0]}"
     async with _client() as client:
         res = await client.post(f"/api/people/clusters/{group}/check", json={"apart": []})
-        assert res.status_code == 200 and res.json()["apart_cluster_id"] is None
+        assert res.status_code == 200 and res.json()["apart_cluster_ids"] == []
         assert res.json()["photo_count"] == 11
         assert (await _cards(client))[group]["may_be_two"] is False
         assert (await client.get(f"/api/people/clusters/{group}/check")).json()["different"] == []

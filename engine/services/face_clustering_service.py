@@ -126,7 +126,7 @@ def _opposite_sides(a: Dict[int, int], b: Dict[int, int]) -> bool:
 
 
 async def load_splits(conn) -> Dict[int, Dict[int, int]]:
-    """``{face_id: {split_id: side}}`` for every face the owner kept apart or checked (T63)."""
+    """``{face_id: {split_id: side}}`` for every face the owner took out of a group or checked (T63)."""
     found: Dict[int, Dict[int, int]] = {}
     async with conn.execute("SELECT split_id, face_id, side FROM face_splits;") as cursor:
         for row in await cursor.fetchall():

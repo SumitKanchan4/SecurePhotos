@@ -7,8 +7,8 @@
  * tagged. A name that matches someone already named adds the group to that person.
  * Each card shows the group's main face and up to three others, as different from each
  * other as possible, so a group that holds two people shows it before it is named (T50).
- * "Check faces" (T63) sorts a group's faces into this person and someone else, and keeps the
- * second apart on a card of its own; a card says "May be two people" when the engine sees one.
+ * "Check faces" (T63) sorts a group's faces into this person and not, and takes the second row
+ * out of the group; a card says "May be two people" when the engine sees another person in it.
  * Split out of PeopleView.tsx (Q5); the person page stays there.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -227,8 +227,8 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
     }
   };
 
-  // T63: the faces kept apart got their own card. A name already typed stays with the card,
-  // whose id changes when its oldest face was kept apart.
+  // T63: the faces taken out left the group. A name already typed stays with the card, whose
+  // id changes when its oldest face was taken out.
   const groupChecked = async (cluster: UnlabeledClusterItem, result: GroupCheckResult) => {
     setCheckingCluster(null);
     const moveKey = <T,>(prev: Record<string, T>) => {
@@ -445,7 +445,7 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                               type="button"
                               className={cluster.may_be_two ? "people-check-faces is-warning" : "people-check-faces"}
                               aria-label={cluster.may_be_two ? "May be two people: check the faces" : "Check faces"}
-                              title={cluster.may_be_two ? "Some faces look like someone else. Check them before naming." : "See every face of this group"}
+                              title={cluster.may_be_two ? "Some faces don't look like this person. Check them before naming." : "See every face of this group"}
                               disabled={busy}
                               onClick={() => setCheckingCluster(cluster.cluster_id)}
                             >

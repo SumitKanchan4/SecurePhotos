@@ -74,7 +74,7 @@ class GroupCheckResponse(BaseModel):
 
 
 class GroupCheckAnswer(BaseModel):
-    """The faces that are someone else; none means the faces are all one person."""
+    """The faces that aren't this person; none means the faces are all one person."""
     apart: List[int] = []
 
 
@@ -676,8 +676,9 @@ async def get_group_check(cluster_id: str) -> GroupCheckResponse:
 
 @router.post("/clusters/{cluster_id}/check", status_code=status.HTTP_200_OK)
 async def answer_group_check(cluster_id: str, payload: GroupCheckAnswer) -> dict:
-    """Keeps the faces that are someone else apart in a group of their own (remembered), or,
-    with none, marks the faces as one person. Returns both groups' ids and photo counts."""
+    """Takes the faces that aren't this person out of the group (remembered; they are grouped
+    again among themselves), or, with none, marks the faces as one person. Returns the card's
+    group and photo count, and the groups the faces taken out went to."""
     conn = await get_db_connection()
     try:
         if not conn.in_transaction:
@@ -691,12 +692,12 @@ async def answer_group_check(cluster_id: str, payload: GroupCheckAnswer) -> dict
             await conn.rollback()
             raise HTTPException(status_code=400, detail="Leave at least one face on the card.")
         await conn.commit()
-        apart_cluster = saved["apart_cluster_id"]
+        taken_out = saved["apart_cluster_ids"]
         return {
             "cluster_id": saved["cluster_id"],
             "photo_count": await _library_photo_count(conn, "cluster_id", saved["cluster_id"]),
-            "apart_cluster_id": apart_cluster,
-            "apart_photo_count": await _library_photo_count(conn, "cluster_id", apart_cluster) if apart_cluster else 0,
+            "apart_cluster_ids": taken_out,
+            "apart_photo_count": sum([await _library_photo_count(conn, "cluster_id", c) for c in taken_out]),
         }
     finally:
         await conn.close()

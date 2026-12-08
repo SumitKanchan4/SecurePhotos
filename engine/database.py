@@ -493,9 +493,10 @@ CREATE TABLE IF NOT EXISTS person_face_confirmations (
 );
 
 -- Check faces on a "Who is this?" card (T63, 2026-12-08). One answer is one split: side 0 holds
--- the faces left on the card, side 1 the faces kept apart. Grouping never puts faces from both
--- sides of a split in one group, and "Same person?" never offers one side to a person named
--- from the other. Side 0 faces count as checked: "May be two people" ignores them. Stored per
+-- the faces left on the card, sides 1, 2, ... the cards the faces taken out went to (a set the
+-- engine sorted out shares one; a face picked by hand has its own). Grouping never puts faces
+-- from two sides of a split in one group, and "Same person?" never offers one side to a person
+-- named from another. Side 0 faces count as checked: "May be two people" ignores them. Stored per
 -- face because group ids change; the answer moves with a face when its photo is scanned again.
 CREATE TABLE IF NOT EXISTS face_splits (
     split_id INTEGER NOT NULL,
