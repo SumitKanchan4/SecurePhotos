@@ -12,7 +12,7 @@ Check the relevant list before committing.
 - [ ] A source file is deleted **only after** its copy/encrypted version is written, verified, **and** the database change is committed. Crash in between = no loss. (C5, M3)
 - [ ] Deleting or changing files goes through `media_paths.resolve_stored_path`, which returns `None` when unsure. Never guess a file by name. (M1, M2)
 - [ ] Startup code never copies, moves or deletes user data. (M3)
-- [ ] Nothing outside the library folder is ever registered, enhanced, purged or deleted; imports always copy in (`ingest_single_photo` modes `MANAGED` / `IN_LIBRARY`). (M4)
+- [ ] Nothing outside the library folder is ever registered, enhanced, purged or deleted; imports always copy in (`ingest_single_photo` modes `MANAGED` / `IN_LIBRARY`). (M4) The only exceptions remove a file already imported, when the user asks: "Remove the originals after importing", and Already imported (T62), which first checks the file against its import SHA-256 and asks.
 - [ ] Bulk "clean-up" that deletes files lists what it would delete and asks first; it is never a hidden endpoint. (M2)
 - [ ] No `except Exception: pass` (or log-and-continue) around a step whose failure loses or corrupts data; fail and keep the original.
 

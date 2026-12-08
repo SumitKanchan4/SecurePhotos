@@ -1298,6 +1298,12 @@ html, body, #root {
 }
 .danger-dialog-input:focus { border-color: var(--accent-danger); }
 .danger-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+/* T62: a question about something that can be undone (the Recycle Bin): no red, lime button. */
+.danger-dialog.is-safe { border-color: var(--glass-border-highlight); }
+.danger-dialog.is-safe .danger-dialog-title { color: var(--text-primary); }
+.danger-btn.is-safe { background: var(--accent-fill); color: var(--on-accent); border-color: transparent; font-weight: 800; }
+.danger-btn.is-safe:hover:not(:disabled) { background: var(--accent-fill-hover); }
+.danger-dialog-extra { margin-right: auto; }
 .danger-cancel {
   padding: 7px 16px;
   border-radius: var(--radius-full);
@@ -3229,9 +3235,9 @@ button.sto-collage-grid:focus-visible { outline: 2px solid var(--accent-fill); o
 .dash-job-gain.is-good { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
 .dash-job-gain.is-good svg { color: var(--accent-ink); }
 .dash-job-gain.is-quiet { color: var(--text-secondary); }
-/* T40: Optimize photos is a fifth card with its own button, so five fit in a row when wide. */
-@media (min-width: 1380px) { .dash-jobs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (min-width: 1181px) and (max-width: 1379px) { .dash-jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* T40 added Optimize photos and T62 Already imported, each with its own button: six cards, three
+   to a row when wide, so the rows stay full (owner, 2026-11-24: no gaps). */
+@media (min-width: 1181px) { .dash-jobs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .dash-job.is-card { cursor: default; }
 .dash-job.is-card:hover { border-color: var(--glass-border); }
 .dash-job-info {
@@ -3241,6 +3247,19 @@ button.sto-collage-grid:focus-visible { outline: 2px solid var(--accent-fill); o
 .dash-job-info:hover, .dash-job-info[aria-expanded="true"] { background: var(--glass-pill-hover); color: var(--text-primary); }
 .dash-job-about { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
 .dash-job-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* T62: Already imported, and its question. */
+.imported-working { display: inline-flex; align-items: center; gap: 10px; }
+.imported-ask { display: flex; flex-direction: column; gap: 12px; }
+.imported-folders { list-style: none; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; border-radius: 12px; background: var(--glass-pill-bg); font-size: 12.5px; color: var(--text-secondary); }
+.imported-folders li { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+.imported-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.imported-count { flex-shrink: 0; font-family: var(--font-mono); }
+.imported-more { color: var(--text-muted); }
+.imported-permanent { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-primary); cursor: pointer; }
+.imported-permanent input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-danger); cursor: pointer; }
+.imported-warning { margin: 0; font-size: 12.5px; line-height: 1.45; font-weight: 600; color: var(--accent-danger); }
+.imported-left { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
 
 /* The storage map: bar parts and rows light each other up. */
 .dash-map { display: flex; flex-direction: column; gap: 12px; }

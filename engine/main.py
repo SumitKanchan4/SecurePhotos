@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from engine.config import settings
 from engine.database import run_migrations
 from engine.middleware import LocalIPCSecurityMiddleware
-from engine.api import health, system, photos, vault, stories, people, albums, creatives, trash, duplicates, videos, search, documents, auth, restore, computers, photo_sizes
+from engine.api import health, system, photos, vault, stories, people, albums, creatives, trash, duplicates, videos, search, documents, auth, restore, computers, photo_sizes, imported_files
 
 # Configure enterprise structured logging
 logging.basicConfig(
@@ -204,6 +204,7 @@ def create_app() -> FastAPI:
     app.include_router(restore.router)
     app.include_router(computers.router)
     app.include_router(photo_sizes.router)  # T40
+    app.include_router(imported_files.router)  # T62
 
     return app
 

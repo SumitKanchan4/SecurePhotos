@@ -152,6 +152,7 @@ describe("DashboardView", () => {
       "GET /api/system/highlights": HIGHLIGHTS,
       "GET /api/restore/choices": { items: [], total: 21, originals_bytes: 340 * MB, improved_bytes: 1 },
       "GET /api/photo-size/optimize": { count: 470, bytes: 2 * GB, frees_bytes: 1.1 * GB, running: false, done: 0, total: 0, freed_bytes: 0 },
+      "GET /api/imported-files": { count: 1240, bytes: 12.4 * GB, cloud: 0, phase: "idle", done: 0, total: 0, result: null, finished: null, error: null },
     });
     const onNavigate = vi.fn();
     const onPlayStory = vi.fn();
@@ -193,11 +194,15 @@ describe("DashboardView", () => {
     expect(within(tiles).getByRole("button", { name: "December: 0 photos" })).toBeDisabled();
 
     // Worth doing: the same four cards in the same order, each with what it frees, then
-    // Optimize photos (T40, owner 2026-11-29).
+    // Optimize photos (T40, owner 2026-11-29) and Already imported (T62, owner 2026-12-07).
     const worth = screen.getByRole("region", { name: "Worth doing" });
-    expect(within(worth).getByText("About 6.1 GB to free")).toBeInTheDocument();
     const titles = Array.from(worth.querySelectorAll(".dash-job-title")).map((el) => el.textContent);
-    expect(titles).toEqual(["Duplicates", "Big videos", "What to keep", "Empty Trash", "Optimize photos"]);
+    expect(titles).toEqual(["Duplicates", "Big videos", "What to keep", "Empty Trash", "Optimize photos", "Already imported"]);
+    const imported = within(worth).getByRole("article", { name: "Already imported" });
+    expect(await within(imported).findByText("1,240 files still in their old folders")).toBeInTheDocument();
+    expect(imported).toHaveTextContent("12.4 GB");
+    // Its space is freed where the files are, not in the library: not in the total.
+    expect(within(worth).getByText("About 6.1 GB to free")).toBeInTheDocument();
     const optimize = within(worth).getByRole("article", { name: "Optimize photos" });
     expect(optimize).toHaveTextContent("470 photos bigger than they need to be");
     expect(optimize).toHaveTextContent("1.1 GB");
