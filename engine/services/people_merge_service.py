@@ -4,6 +4,8 @@ An unnamed face group that looks like an already named person is offered as a me
 "Rohan (412 photos) and an unnamed group (37 photos) look alike." The owner answers
 "Yes, merge" (the group's faces join the person) or "Not the same" (remembered per face
 in ``person_face_rejections``, because cluster ids are renumbered on every re-cluster).
+Faces the owner kept apart with Check faces (T63) are never offered to a person named from
+the other side.
 
 Similarity is the cosine between the mean (L2-normalised) SFace embeddings of the person
 and of the group. 0.40 sits above OpenCV's published SFace cosine match threshold (0.363)
@@ -115,6 +117,18 @@ async def load_merge_inputs(conn) -> Tuple[Dict[int, np.ndarray], Dict[str, np.n
         """
     ) as cursor:
         rejected = {(row["person_id"], row["cluster_id"]) for row in await cursor.fetchall()}
+
+    # Check faces (T63): faces the owner kept apart are never offered to a person named from the
+    # other side of the split.
+    async with conn.execute(
+        """
+        SELECT DISTINCT nf.person_id, uf.cluster_id FROM face_splits a
+        JOIN face_splits b ON b.split_id = a.split_id AND b.side <> a.side
+        JOIN faces nf ON nf.id = a.face_id AND nf.person_id IS NOT NULL
+        JOIN faces uf ON uf.id = b.face_id AND uf.person_id IS NULL AND uf.cluster_id IS NOT NULL;
+        """
+    ) as cursor:
+        rejected |= {(row["person_id"], row["cluster_id"]) for row in await cursor.fetchall()}
 
     people = {pid: c for pid, vecs in person_vectors.items() if (c := centroid(vecs)) is not None}
     groups = {cid: c for cid, vecs in group_vectors.items() if (c := centroid(vecs)) is not None}

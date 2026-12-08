@@ -50,7 +50,7 @@ Open a photo to see it on a dark background, so its colours look true. Zoom with
 SecurePhotos can add colour to black-and-white prints, bring back faded colours, sharpen blurry faces and remove scratches and spots. It always keeps the original next to the improved copy, so you can compare them and choose which to keep. Not happy with a result? **Try again** makes it again from the original with other settings, such as the other colour style, and lets you keep whichever you prefer. You decide in Settings whether improving happens only when you ask or automatically.
 
 ### People
-Name a face once and SecurePhotos finds that person across your library. As you type a name, it suggests the people you have already named, sorted into family, friends, relatives, colleagues and acquaintances. If some photos on a person's page don't look like them, **Check photos** walks you through them a few at a time, and your answers are remembered.
+Name a face once and SecurePhotos finds that person across your library. As you type a name, it suggests the people you have already named, sorted into family, friends, relatives, colleagues and acquaintances. If some photos on a person's page don't look like them, **Check photos** walks you through them a few at a time, and your answers are remembered. Before you name a new face, **Check faces** shows every face of its group and lets you keep apart the ones that are someone else; a card that may hold two people says so.
 
 You can keep close ones at the top, merge groups that turn out to be the same person, and remove anything that was wrongly taken for a face. Someone you'd rather not name can be hidden, and their photos then stay out of stories and collages.
 

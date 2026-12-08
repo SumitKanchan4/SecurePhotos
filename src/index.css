@@ -1524,7 +1524,36 @@ html, body, #root {
 .people-relation-select:focus, .people-relation-select:focus-visible { border-color: var(--accent-fill); outline: none; box-shadow: none; }
 .people-unnamed-face { padding: 0; border: none; background: transparent; border-radius: var(--radius-full); cursor: zoom-in; flex-shrink: 0; }
 .people-unnamed-face:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
-.people-unnamed-more { display: flex; gap: 4px; }
+.people-unnamed-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* Check faces (T63): a quiet link beside the small faces, amber when the group may be two people. */
+.people-check-faces {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; margin-left: 2px; padding: 0 8px;
+  border: none; border-radius: var(--radius-full); background: transparent;
+  color: var(--text-secondary); font-family: inherit; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.people-check-faces:hover:not(:disabled) { background: var(--glass-pill-bg); color: var(--text-primary); }
+/* The text leans towards the main text colour, so small amber text stays readable on its tint in both themes. */
+.people-check-faces.is-warning {
+  background: color-mix(in srgb, var(--accent-warning) 16%, transparent);
+  color: color-mix(in srgb, var(--accent-warning) 78%, var(--text-primary));
+}
+.people-check-faces.is-warning:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-warning) 24%, transparent); color: color-mix(in srgb, var(--accent-warning) 78%, var(--text-primary)); }
+.people-check-faces:focus-visible { outline: 2px solid var(--accent-fill); outline-offset: 2px; }
+.people-check-faces:disabled { opacity: 0.55; cursor: default; }
+.gcheck { width: min(760px, 100%); }
+.gcheck:focus { outline: none; }
+.gcheck-sub { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-secondary); }
+.gcheck-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
+.gcheck-row h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 800; color: var(--text-primary); }
+.gcheck-row h3 span { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.gcheck-faces {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 64px; padding: 12px;
+  border-radius: 16px; border: 1px solid var(--glass-border); background: var(--bg-app);
+}
+.gcheck-row.is-apart .gcheck-faces { border-style: dashed; border-color: var(--glass-border-highlight); background: transparent; }
+.gcheck-main-face { display: block; border-radius: var(--radius-full); }
+.gcheck-empty { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.gcheck-busy { align-self: center; margin-right: auto; }
 .people-unnamed-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* Name suggestions under the name box (T51): faces under relationship headings. */
 .people-name-field { position: relative; display: flex; flex-direction: column; }

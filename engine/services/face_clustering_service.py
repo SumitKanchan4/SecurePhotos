@@ -13,7 +13,7 @@ Guarantees:
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -49,6 +49,7 @@ def cluster_embeddings(
     distance_threshold: float = DISTANCE_THRESHOLD,
     photo_ids: Optional[List[int]] = None,
     group_similarity: float = GROUP_SIMILARITY,
+    splits: Optional[Sequence[Optional[Dict[int, int]]]] = None,
 ) -> List[List[int]]:
     """Groups normalized embeddings into identity clusters (strongest links first).
 
@@ -57,7 +58,9 @@ def cluster_embeddings(
     ``group_similarity``. One look-alike face can then no longer chain two different
     people together. When ``photo_ids`` is given, a link is also refused if it would put
     two faces from the same photo in one cluster: one person can't appear twice in a
-    photo (found in the H9 rehearsal, with crowd shots).
+    photo (found in the H9 rehearsal, with crowd shots). When ``splits`` is given, a link
+    is refused if it would put faces from both sides of one owner's split together
+    (Check faces, T63).
 
     The average needs no extra matrix: for L2-normalised vectors, the mean similarity
     between groups A and B is ``sum(A) . sum(B) / (|A| |B|)``.
@@ -67,6 +70,7 @@ def cluster_embeddings(
         distance_threshold: Maximum cosine distance (1 - sim) to consider faces the same person.
         photo_ids: Optional photo id of each face (same order as ``embeddings``).
         group_similarity: Minimum average similarity between two groups for them to join.
+        splits: Optional ``{split_id: side}`` of each face (same order as ``embeddings``).
 
     Returns:
         List of cluster index lists, each sorted, ordered by first member:
@@ -86,6 +90,7 @@ def cluster_embeddings(
 
     parent = list(range(n))
     photos_in = [{photo_ids[i]} if photo_ids is not None else set() for i in range(n)]
+    sides: List[Dict[int, int]] = [dict(splits[i] or {}) if splits is not None else {} for i in range(n)]
     sums = np.asarray(embeddings, dtype=np.float64).copy()
     sizes = [1] * n
 
@@ -97,12 +102,13 @@ def cluster_embeddings(
 
     for k in order:
         ri, rj = find(int(ii[k])), find(int(jj[k]))
-        if ri == rj or (photos_in[ri] & photos_in[rj]):
+        if ri == rj or (photos_in[ri] & photos_in[rj]) or _opposite_sides(sides[ri], sides[rj]):
             continue
         if float(sums[ri] @ sums[rj]) / (sizes[ri] * sizes[rj]) < group_similarity:
             continue
         parent[rj] = ri
         photos_in[ri] |= photos_in[rj]
+        sides[ri].update(sides[rj])
         sums[ri] += sums[rj]
         sizes[ri] += sizes[rj]
 
@@ -110,6 +116,22 @@ def cluster_embeddings(
     for i in range(n):
         groups.setdefault(find(i), []).append(i)
     return sorted(groups.values(), key=lambda g: g[0])
+
+
+def _opposite_sides(a: Dict[int, int], b: Dict[int, int]) -> bool:
+    """True when two groups hold faces from opposite sides of one split."""
+    if len(a) > len(b):
+        a, b = b, a
+    return any(b.get(split, side) != side for split, side in a.items())
+
+
+async def load_splits(conn) -> Dict[int, Dict[int, int]]:
+    """``{face_id: {split_id: side}}`` for every face the owner kept apart or checked (T63)."""
+    found: Dict[int, Dict[int, int]] = {}
+    async with conn.execute("SELECT split_id, face_id, side FROM face_splits;") as cursor:
+        for row in await cursor.fetchall():
+            found.setdefault(row["face_id"], {})[row["split_id"]] = row["side"]
+    return found
 
 
 def varied_faces(embeddings: np.ndarray, count: int, first: int = 0) -> List[int]:
@@ -222,8 +244,12 @@ async def recluster_all_faces() -> Dict[str, Any]:
         norms[norms == 0] = 1.0
         embeddings_arr = embeddings_arr / norms
 
+        splits = await load_splits(conn)
         clusters = cluster_embeddings(
-            embeddings_arr, distance_threshold=DISTANCE_THRESHOLD, photo_ids=[r["photo_id"] for r in rows]
+            embeddings_arr,
+            distance_threshold=DISTANCE_THRESHOLD,
+            photo_ids=[r["photo_id"] for r in rows],
+            splits=[splits.get(r["id"]) for r in rows],
         )
 
         # Update database with clusters & medoids

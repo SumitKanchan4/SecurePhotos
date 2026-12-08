@@ -41,6 +41,7 @@ made is in its commit and pull request.
 - No stricter automatic face filter: it also drops real faces. "Not a face" is remembered instead (2026-11-18).
 - Groups are not merged more readily: siblings can look more alike than one person's own faces (2026-11-21).
 - Wrong names already saved are fixed with Check photos on the person's page, one batch at a time; a name is never removed without the owner's answer (owner chose A, 2026-11-29, T50). Groups join only when their faces also match on average, so one look-alike face can't chain two people together (2026-11-29).
+- A "Who is this?" group that still holds two people is split by the owner before naming, with Check faces: the faces come sorted by a stricter rule (0.40) used only inside that group, the owner moves faces and keeps the second row apart, and the split is remembered by every later regrouping and by "Same person?". A card says "May be two people" when the stricter rule finds a second set of 3 or more faces. A stricter rule for the whole library was measured and turned down: named people broke into 82 groups instead of 46, with no fewer mix-ups (owner chose it with the hint, 2026-12-08, T63).
 - Stories and collages leave out photos where someone unnamed, or hidden as "Someone I won't name", is one of the main faces (owner chose A, 2026-11-29, T54). The "Who is this?" × asks "Someone I won't name" or "Not a face"; places hidden before that count as not to be named.
 
 ## Vault
