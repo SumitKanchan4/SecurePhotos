@@ -351,6 +351,34 @@ describe("PeopleOverview", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
+  it("doesn't break when ↑ / ↓ went down the name list and typing then shortens it (T64)", () => {
+    const people = [
+      person(1, "Zoya", 10, false, "Family"),
+      person(2, "Rahul", 900, true, "Friends"),
+      person(3, "Anil", 5, false, "Family"),
+      person(4, "Tara", 40, false, "Colleagues"),
+      person(5, "Bela", 2, false),
+    ];
+    mockEngine({ "GET /api/people/merge-suggestions": [] });
+    renderOverview({ people, clusters: [CLUSTERS[0]] });
+    const input = screen.getByRole("combobox", { name: "Name for this face (58 photos)" });
+    fireEvent.focus(input);
+    // Down to the fourth name, up one, down again: as when looking through the list.
+    for (let i = 0; i < 4; i += 1) fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveAttribute("aria-activedescendant");
+
+    // Typing leaves one name: the highlight goes, and the view keeps working.
+    fireEvent.change(input, { target: { value: "ta" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Tara"]);
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    // ↓ starts again at the top of the shorter list.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("Tara");
+  });
+
   it("filters by its own search field and hides naming while searching", async () => {
     mockEngine({ "GET /api/people/merge-suggestions": [SUGGESTION] });
     // Text typed on the Search page never filters this page (no hidden filters, R9c).
