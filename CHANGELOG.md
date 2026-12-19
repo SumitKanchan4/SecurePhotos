@@ -4,6 +4,11 @@ This file lists the changes in each version of SecurePhotos. The format follows 
 
 ## Unreleased
 
+### People
+- **Check faces before you name a group.** A group could reach other people through faces in between, and naming it named them all. Each "Who is this?" card now has **Check faces**: every face of the group, sorted into the faces like the card's face and the ones that aren't. Tap the × on a face to move it to the other row, then **Take out**: those faces leave the group and wait in "Who is this?" to be named. Faces the app sorted out together stay on one card; each face you pick yourself gets a card of its own. They are never grouped back in, not even after new imports. If the faces are all one person, say so and the card stops asking.
+- **"May be two people"** shows on a card when part of its group looks like someone else, so you know to check it before naming.
+- **Naming no longer breaks the People screen** when you look through the name list with ↑ / ↓ and then type.
+
 ### Dashboard
 - **Already imported** under Worth doing: the photos and videos you imported whose files are still in their old folders, and the space they take. Remove checks that each file is still exactly as you imported it, shows what it found, and asks before doing anything. The files go to the Recycle Bin, so you can still put them back until you empty it, or you can delete them permanently instead. Only the drives connected now count, so files imported on another computer show only there.
 - **Nothing is lost by accident.** A file you changed after importing it, or whose photo is in Trash or the vault, is left alone. So are files in OneDrive or other cloud folders, because removing them here would remove them from the cloud too. A memory card or USB stick has no Recycle Bin, so the question says in red that its files will be deleted permanently. When the Recycle Bin hasn't room, the app says so and asks whether to delete permanently instead, with a button to open the Recycle Bin and make room.

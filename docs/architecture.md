@@ -287,6 +287,7 @@ Measured on the owner's PC (Ryzen 7 5700U, built-in Radeon): faces 3.9×, the 8K
 - **Naming:** a "Who is this?" card shows the group's main face and up to three others, as different from each other as possible, so a group that holds two people shows it. A name reaches only the group's unnamed faces, never faces that already have a name.
 - **Same person?** offers an unnamed group that looks like someone already named ([people_merge_service.py](../engine/services/people_merge_service.py)).
 - **Check photos** ([person_check_service.py](../engine/services/person_check_service.py)): on a person's page, their faces that don't group with the rest are offered one batch at a time. "Not {name}" takes them off; the photos stay and wait in "Who is this?", and the answer is remembered so they are never suggested back. "Yes, {name}" is remembered so they are never asked about again. A name only changes when the owner answers.
+- **Check faces** ([group_check_service.py](../engine/services/group_check_service.py)): before a "Who is this?" group is named, its faces are sorted into the faces like the card's main face and the ones that aren't, by grouping them again with a stricter rule (0.40) inside that one group only. The owner moves faces between the rows; "Take out" takes the second row out of the group and saves the split in `face_splits`. A set the engine sorted out stays on one card and every face picked by hand gets its own; each card is its own side of the split, so no regrouping joins them back or to each other. Grouping (`cluster_embeddings`) never links faces from both sides of a split, "Same person?" never offers one side to a person named from the other, and the answer follows a face when its photo is scanned again. With nobody taken out, the faces are marked as checked. A card says "May be two people" when the stricter rule finds a second set of 3 or more unchecked faces.
 
 ## 4. The database
 
@@ -297,6 +298,7 @@ The schema and its migrations are in [engine/database.py](../engine/database.py)
 | `photos` | Every photo, video and document: file, dates, camera, place, flags (favourite, vault, document), the after-import steps done, links between originals and improved copies, trash dates |
 | `faces`, `persons` | Faces found in photos and the people they belong to |
 | `person_face_rejections`, `person_face_confirmations` | The owner's answers about faces: not this person ("Not the same", "Not {name}") and yes, this person (Check photos) |
+| `face_splits` | Check faces answers: per split, the faces left on the card (side 0) and the cards the faces taken out went to (sides 1, 2, ...); grouping never joins the two sides |
 | `albums`, `photo_album` | Albums and their photos |
 | `document_folders`, `photo_document_folder` | Document folders |
 | `duplicate_groups` | Groups of exact copies and similar shots |

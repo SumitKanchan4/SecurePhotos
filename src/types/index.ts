@@ -151,6 +151,19 @@ export interface UnlabeledClusterItem {
   medoid_face_id?: number;
   /** Up to four faces from different photos, as different from each other as possible (T50). */
   anchor_face_ids: number[];
+  /** Part of the group looks like someone else: the card says "May be two people" (T63). */
+  may_be_two?: boolean;
+}
+
+/** /api/people/clusters/{id}/check: Check faces on a "Who is this?" card (T63). */
+export interface GroupCheck {
+  cluster_id: string;
+  /** The face the card shows big; it always stays on the card. */
+  main_face_id: number;
+  /** Faces like the main face, the main face first. */
+  like: number[];
+  /** Faces the engine found looking like someone else. */
+  different: number[];
 }
 
 /** /api/people/{id}/check: Check photos on a person's page (T50). */

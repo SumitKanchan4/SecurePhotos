@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { useAppStore } from "../../store/useAppStore";
 import type { FaceScanStatus, PersonItem, UnlabeledClusterItem } from "../../types";
 import { PeopleView } from "../PeopleView";
+import { groupCheckDone } from "./GroupCheck";
 import { matchesSearch, PeopleOverview, photoCountLabel } from "./PeopleOverview";
 import { PersonPage, personMeta } from "./PersonPage";
 
@@ -42,6 +43,7 @@ function mockEngine(routes: Record<string, unknown | ((call: Call) => unknown)>)
       const route = routes[key];
       if (route === undefined) return new Response("{}", { status: 200 });
       const body = typeof route === "function" ? (route as (c: Call) => unknown)(call) : route;
+      if (body instanceof Response) return body;
       return new Response(JSON.stringify(body), { status: 200 });
     }),
   );
@@ -210,6 +212,105 @@ describe("PeopleOverview", () => {
     expect(onInspectFace).toHaveBeenCalledWith(602);
   });
 
+  it("offers Check faces on a group of several photos, and says when it may be two people (T63)", () => {
+    mockEngine({ "GET /api/people/merge-suggestions": [] });
+    const mixed: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 16, face_count: 16, medoid_face_id: 600, anchor_face_ids: [600, 601, 602, 603], may_be_two: true };
+    const plain: UnlabeledClusterItem = { cluster_id: "cluster_7", photo_count: 4, face_count: 4, medoid_face_id: 700, anchor_face_ids: [700, 701] };
+    renderOverview({ clusters: [mixed, plain, CLUSTERS[1]] });
+    const card = (label: string) => screen.getByLabelText(label).closest("form")!;
+    expect(within(card("Name for this face (16 photos)")).getByRole("button", { name: "May be two people: check the faces" })).toHaveTextContent("May be two people");
+    expect(within(card("Name for this face (4 photos)")).getByRole("button", { name: "Check faces" })).toBeInTheDocument();
+    // One photo: nothing to sort.
+    expect(within(card("Name for this face (1 photo)")).queryByRole("button", { name: /check/i })).toBeNull();
+  });
+
+  it("sorts a group's faces into this person and not, and takes the second row out of the group (T63)", async () => {
+    const mixed: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 6, face_count: 6, medoid_face_id: 600, anchor_face_ids: [600, 601, 603, 605], may_be_two: true };
+    const calls = mockEngine({
+      "GET /api/people/merge-suggestions": [],
+      "GET /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", main_face_id: 600, like: [600, 601, 602], different: [603, 604, 605] },
+      "POST /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", photo_count: 4, apart_cluster_ids: ["cluster_604"], apart_photo_count: 2 },
+    });
+    const { onRefresh, onInspectFace } = renderOverview({ clusters: [mixed] });
+    fireEvent.click(screen.getByRole("button", { name: "May be two people: check the faces" }));
+    const dialog = await screen.findByRole("dialog", { name: "Who is in this group?" });
+    const like = await within(dialog).findByRole("region", { name: /This person/ });
+    const apart = within(dialog).getByRole("region", { name: /Not this person/ });
+    expect(like).toHaveTextContent("3 photos");
+    expect(apart).toHaveTextContent("3 photos · taken out of this group");
+    // The big face stays on the card: it has no move button, only its eye.
+    expect(within(like).getAllByRole("button", { name: "Take this face out" })).toHaveLength(2);
+    fireEvent.click(within(like).getAllByRole("button", { name: "See this face in its photo" })[0]);
+    expect(onInspectFace).toHaveBeenCalledWith(600);
+
+    // One face of the second row is this person after all.
+    fireEvent.click(within(apart).getAllByRole("button", { name: "Put this face back" })[0]);
+    expect(like).toHaveTextContent("4 photos");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Take out 2 photos" }));
+    });
+    const post = calls.find((c) => c.init?.method === "POST" && c.url.endsWith("/api/people/clusters/cluster_6/check"))!;
+    expect(JSON.parse(String(post.init?.body))).toEqual({ apart: [604, 605] });
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Took 2 photos out of this group. They wait in Who is this? to be named.", "success");
+    expect(onRefresh).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says a group is all one person, and looks again when the group changed meanwhile (T63)", async () => {
+    const group: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 3, face_count: 3, medoid_face_id: 600, anchor_face_ids: [600, 601, 602] };
+    let gets = 0;
+    let posts = 0;
+    const calls = mockEngine({
+      "GET /api/people/merge-suggestions": [],
+      "GET /api/people/clusters/cluster_6/check": () => {
+        gets += 1;
+        return { cluster_id: "cluster_6", main_face_id: 600, like: [600, 601, 602], different: [] };
+      },
+      "POST /api/people/clusters/cluster_6/check": () => {
+        posts += 1;
+        return posts === 1
+          ? new Response(JSON.stringify({ detail: "changed" }), { status: 409 })
+          : { cluster_id: "cluster_6", photo_count: 3, apart_cluster_ids: [], apart_photo_count: 0 };
+      },
+    });
+    renderOverview({ clusters: [group] });
+    fireEvent.click(screen.getByRole("button", { name: "Check faces" }));
+    const dialog = await screen.findByRole("dialog", { name: "Who is in this group?" });
+    expect(await within(dialog).findByText("Tap a face above that isn't this person.")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "All one person" }));
+    });
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("This group changed. Look at it again.", "warning");
+    expect(gets).toBe(2);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "All one person" }));
+    });
+    const last = calls.filter((c) => c.init?.method === "POST").pop()!;
+    expect(JSON.parse(String(last.init?.body))).toEqual({ apart: [] });
+    expect(useAppStore.getState().showToast).toHaveBeenCalledWith("Marked as one person.", "success");
+    expect(groupCheckDone({ cluster_id: "c", photo_count: 1, apart_cluster_ids: ["d"], apart_photo_count: 1 })).toBe(
+      "Took 1 photo out of this group. It waits in Who is this? to be named.",
+    );
+  });
+
+  it("closes Check faces with Escape or Cancel without saving (T63)", async () => {
+    const group: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 3, face_count: 3, medoid_face_id: 600, anchor_face_ids: [600, 601, 602] };
+    const calls = mockEngine({
+      "GET /api/people/merge-suggestions": [],
+      "GET /api/people/clusters/cluster_6/check": { cluster_id: "cluster_6", main_face_id: 600, like: [600, 601, 602], different: [] },
+    });
+    renderOverview({ clusters: [group] });
+    fireEvent.click(screen.getByRole("button", { name: "Check faces" }));
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check faces" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((c) => c.init?.method === "POST")).toBe(false);
+  });
+
   it("suggests names Family first, then Friends and the rest, A to Z within each, with faces (T51)", async () => {
     const people = [
       person(1, "Zoya", 10, false, "Family"),
@@ -250,6 +351,34 @@ describe("PeopleOverview", () => {
     fireEvent.change(input, { target: { value: "z" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("doesn't break when ↑ / ↓ went down the name list and typing then shortens it (T64)", () => {
+    const people = [
+      person(1, "Zoya", 10, false, "Family"),
+      person(2, "Rahul", 900, true, "Friends"),
+      person(3, "Anil", 5, false, "Family"),
+      person(4, "Tara", 40, false, "Colleagues"),
+      person(5, "Bela", 2, false),
+    ];
+    mockEngine({ "GET /api/people/merge-suggestions": [] });
+    renderOverview({ people, clusters: [CLUSTERS[0]] });
+    const input = screen.getByRole("combobox", { name: "Name for this face (58 photos)" });
+    fireEvent.focus(input);
+    // Down to the fourth name, up one, down again: as when looking through the list.
+    for (let i = 0; i < 4; i += 1) fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveAttribute("aria-activedescendant");
+
+    // Typing leaves one name: the highlight goes, and the view keeps working.
+    fireEvent.change(input, { target: { value: "ta" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Tara"]);
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    // ↓ starts again at the top of the shorter list.
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("Tara");
   });
 
   it("filters by its own search field and hides naming while searching", async () => {
