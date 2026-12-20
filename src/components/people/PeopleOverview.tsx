@@ -22,6 +22,7 @@ import { NameCombobox } from "./NameCombobox";
 import { RELATIONSHIPS } from "./peopleFormat";
 
 const WHO_IS_THIS_PREVIEW = 6;
+const WHO_IS_THIS_STEP = 10;
 
 /** One side of "Same person?": a big face and up to three more from other photos. */
 const SuggestionSide: React.FC<{
@@ -127,7 +128,7 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
   // Owner feedback (round 1, #23): a new person gets a relationship while being named.
   const [relations, setRelations] = useState<Record<string, string>>({});
   const [busyCluster, setBusyCluster] = useState<string | null>(null);
-  const [showAllUnnamed, setShowAllUnnamed] = useState(false);
+  const [visibleUnnamedCount, setVisibleUnnamedCount] = useState(WHO_IS_THIS_PREVIEW);
   const [menuOpen, setMenuOpen] = useState(false);
   // The "Who is this?" card whose × menu is open (T54).
   const [hidingCluster, setHidingCluster] = useState<string | null>(null);
@@ -152,7 +153,8 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
   const closeOnes = useMemo(() => people.filter((p) => p.is_close_one && matchesSearch(p, searchQuery)), [people, searchQuery]);
   const everyone = useMemo(() => people.filter((p) => !p.is_close_one && matchesSearch(p, searchQuery)), [people, searchQuery]);
   const suggestion = suggestions[0] ?? null;
-  const visibleUnnamed = showAllUnnamed ? clusters : clusters.slice(0, WHO_IS_THIS_PREVIEW);
+  const visibleUnnamed = clusters.slice(0, visibleUnnamedCount);
+  const remainingUnnamed = Math.max(0, clusters.length - visibleUnnamed.length);
 
   const answerSuggestion = async (merge: boolean) => {
     if (!suggestion) return;
@@ -212,6 +214,23 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
     } catch (err) {
       console.error("Could not name the group:", err);
       showToast("That name couldn't be saved. Please try again.", "warning");
+    } finally {
+      setBusyCluster(null);
+    }
+  };
+
+  // Moves an unnamed card to the back of the list without dismissing or deleting any faces.
+  const deferGroup = async (cluster: UnlabeledClusterItem) => {
+    setHidingCluster(null);
+    setBusyCluster(cluster.cluster_id);
+    try {
+      const res = await apiFetch(`/api/people/clusters/${cluster.cluster_id}/defer`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      showToast("Moved to the back of the list so you can name it later.", "success");
+      await onRefresh();
+    } catch (err) {
+      console.error("Could not move the group:", err);
+      showToast("That didn't work. Please try again.", "warning");
     } finally {
       setBusyCluster(null);
     }
@@ -544,6 +563,10 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                             <>
                               <div className="people-menu-backdrop" onClick={() => setHidingCluster(null)} />
                               <div className="people-menu" role="menu" aria-label="Hide this group">
+                                <button type="button" role="menuitem" onClick={() => deferGroup(cluster)}>
+                                  <strong>Name later</strong>
+                                  <small>Moves this card to the back of the list</small>
+                                </button>
                                 <button type="button" role="menuitem" onClick={() => hideGroup(cluster, "not_named")}>
                                   <strong>Someone I won't name</strong>
                                   <small>Their photos stay out of stories and collages</small>
@@ -561,10 +584,36 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                   );
                 })}
               </div>
-              {clusters.length > WHO_IS_THIS_PREVIEW && (
-                <button type="button" className="people-secondary-btn people-show-all" onClick={() => setShowAllUnnamed((v) => !v)}>
-                  {showAllUnnamed ? "Show fewer" : `Show all ${clusters.length.toLocaleString()}`}
-                </button>
+              {(remainingUnnamed > 0 || visibleUnnamedCount > WHO_IS_THIS_PREVIEW) && clusters.length > WHO_IS_THIS_PREVIEW && (
+                <div className="people-unnamed-actions">
+                  {remainingUnnamed > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="people-secondary-btn people-show-all"
+                        onClick={() => setVisibleUnnamedCount((c) => Math.min(clusters.length, c + WHO_IS_THIS_STEP))}
+                      >
+                        Show {Math.min(WHO_IS_THIS_STEP, remainingUnnamed)} more
+                      </button>
+                      <button
+                        type="button"
+                        className="people-secondary-btn people-show-all"
+                        onClick={() => setVisibleUnnamedCount(clusters.length)}
+                      >
+                        Show all {clusters.length.toLocaleString()}
+                      </button>
+                    </>
+                  )}
+                  {visibleUnnamedCount > WHO_IS_THIS_PREVIEW && (
+                    <button
+                      type="button"
+                      className="people-secondary-btn people-show-all"
+                      onClick={() => setVisibleUnnamedCount(WHO_IS_THIS_PREVIEW)}
+                    >
+                      Show fewer
+                    </button>
+                  )}
+                </div>
               )}
             </section>
           )}

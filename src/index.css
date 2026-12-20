@@ -1482,6 +1482,7 @@ html, body, #root {
 .people-secondary-btn { border: 1px solid var(--glass-border); background: transparent; color: var(--text-primary); font-weight: 700; }
 .people-primary-btn:disabled, .people-secondary-btn:disabled { opacity: 0.55; cursor: default; }
 .people-show-all { align-self: flex-start; }
+.people-unnamed-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 /* Check photos on a person's page (T50): laid out like "Same person?", one batch at a time. */
 .pcheck-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
