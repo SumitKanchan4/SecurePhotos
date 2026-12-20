@@ -201,10 +201,11 @@ async def list_unlabeled_clusters() -> List[UnlabeledClusterResponse]:
                    COUNT(f.id) AS face_count
             FROM faces f
             JOIN photos p ON f.photo_id = p.id
+            LEFT JOIN deferred_clusters dc ON dc.cluster_id = f.cluster_id
             WHERE f.person_id IS NULL AND f.cluster_id IS NOT NULL
               AND p.trashed_at IS NULL AND NOT EXISTS (SELECT 1 FROM photos v WHERE v.derived_from_id = p.id AND v.trashed_at IS NULL) AND p.is_encrypted = 0 AND f.quality_score >= 0.25
             GROUP BY f.cluster_id
-            ORDER BY photo_count DESC, face_count DESC;
+            ORDER BY (dc.deferred_order IS NOT NULL) ASC, dc.deferred_order ASC, photo_count DESC, face_count DESC;
             """
         ) as cursor:
             clusters_meta = await cursor.fetchall()
@@ -400,6 +401,7 @@ async def merge_cluster_into_person(person_id: int, payload: MergeClusterRequest
             (person_id, payload.cluster_id),
         )
         merged = cur.rowcount
+        await conn.execute("DELETE FROM deferred_clusters WHERE cluster_id = ?;", (payload.cluster_id,))
         photos = await _library_photo_count(conn, "person_id", person_id)
         await conn.execute("UPDATE persons SET confirmed_count = ? WHERE id = ?;", (photos, person_id))
         await conn.commit()
@@ -587,6 +589,7 @@ async def tag_medoid_cluster(payload: TagClusterRequest) -> dict:
             "UPDATE faces SET person_id = ? WHERE cluster_id = ? AND person_id IS NULL;",
             (person_id, payload.cluster_id),
         )
+        await conn.execute("DELETE FROM deferred_clusters WHERE cluster_id = ?;", (payload.cluster_id,))
 
         # Update confirmed count
         async with conn.execute(
@@ -636,6 +639,34 @@ async def tag_medoid_cluster(payload: TagClusterRequest) -> dict:
         await conn.close()
 
 
+@router.post("/clusters/{cluster_id}/defer", status_code=status.HTTP_200_OK)
+async def defer_unlabeled_cluster(cluster_id: str) -> dict:
+    """'Name later' for a "Who is this?" card: keeps every face intact and moves the card
+    to the back of the list so the owner can come back to it later."""
+    conn = await get_db_connection()
+    try:
+        async with conn.execute(
+            "SELECT 1 FROM faces WHERE cluster_id = ? AND person_id IS NULL LIMIT 1;",
+            (cluster_id,),
+        ) as cur:
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="This group has no unnamed faces.")
+        await conn.execute(
+            """
+            INSERT INTO deferred_clusters (cluster_id, deferred_order, deferred_at)
+            VALUES (?, COALESCE((SELECT MAX(deferred_order) FROM deferred_clusters), 0) + 1, CURRENT_TIMESTAMP)
+            ON CONFLICT(cluster_id) DO UPDATE SET
+                deferred_order = excluded.deferred_order,
+                deferred_at = CURRENT_TIMESTAMP;
+            """,
+            (cluster_id,),
+        )
+        await conn.commit()
+        return {"status": "deferred", "cluster_id": cluster_id}
+    finally:
+        await conn.close()
+
+
 @router.post("/clusters/{cluster_id}/dismiss", status_code=status.HTTP_200_OK)
 async def dismiss_unlabeled_cluster(cluster_id: str, reason: str = NOT_A_FACE) -> dict:
     """Hides an unnamed group from "Who is this?": "Not a face" (a shoe, a toy) or "Someone I
@@ -653,6 +684,7 @@ async def dismiss_unlabeled_cluster(cluster_id: str, reason: str = NOT_A_FACE) -
 
         # Remembered (owner feedback 2026-11-18): a rescan never adds these places again.
         deleted_count = await dismiss_faces(conn, [r["id"] for r in rows], reason)
+        await conn.execute("DELETE FROM deferred_clusters WHERE cluster_id = ?;", (cluster_id,))
         await conn.commit()
         for r in rows:
             (thumbnails_dir / f"{r['id']}.webp").unlink(missing_ok=True)
@@ -995,6 +1027,7 @@ async def reset_all_people_and_faces() -> dict:
         # Purge faces and persons
         await conn.execute("DELETE FROM faces;")
         await conn.execute("DELETE FROM persons;")
+        await conn.execute("DELETE FROM deferred_clusters;")
         # Reset photos faces_scanned flag so library photos can be cleanly re-scanned
         await conn.execute("UPDATE photos SET faces_scanned = 0;")
         await conn.commit()

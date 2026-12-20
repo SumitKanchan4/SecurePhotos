@@ -507,6 +507,14 @@ CREATE TABLE IF NOT EXISTS face_splits (
 );
 CREATE INDEX IF NOT EXISTS idx_face_splits_face ON face_splits(face_id);
 
+-- "Name later" on a "Who is this?" card: keeps the group intact and moves it to the back of
+-- the list so the owner can come back to it without dismissing it.
+CREATE TABLE IF NOT EXISTS deferred_clusters (
+    cluster_id TEXT PRIMARY KEY,
+    deferred_order INTEGER NOT NULL,
+    deferred_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 -- ── 21. Self-Healing Relational Cascade Triggers ────────────────────────────
 -- Automatically purge video queue item when parent photo is deleted anywhere
 CREATE TRIGGER IF NOT EXISTS trg_photos_delete_purge_video_queue

@@ -201,6 +201,55 @@ describe("PeopleOverview", () => {
     expect(onInspectFace).toHaveBeenCalledWith(400);
   });
 
+  it("moves a group to the back with Name later without dismissing it", async () => {
+    const calls = mockEngine({
+      "GET /api/people/merge-suggestions": [],
+      "POST /api/people/clusters/cluster_5/defer": { status: "deferred", cluster_id: "cluster_5" },
+    });
+    const { onRefresh } = renderOverview();
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide this group" })[1]);
+    const menu = screen.getByRole("menu", { name: "Hide this group" });
+    expect(within(menu).getByText("Moves this card to the back of the list")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: /Name later/ }));
+    });
+    expect(calls.some((c) => c.url.endsWith("/api/people/clusters/cluster_5/defer") && c.init?.method === "POST")).toBe(true);
+    expect(calls.some((c) => c.url.includes("/dismiss"))).toBe(false);
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("loads unnamed cards 10 at a time, with Show all and Show fewer", () => {
+    mockEngine({ "GET /api/people/merge-suggestions": [] });
+    const many: UnlabeledClusterItem[] = Array.from({ length: 22 }, (_, i) => ({
+      cluster_id: `cluster_${i + 1}`,
+      photo_count: 25 - i,
+      face_count: 25 - i,
+      medoid_face_id: 100 + i,
+      anchor_face_ids: [100 + i],
+    }));
+    renderOverview({ clusters: many });
+
+    const forms = () => document.querySelectorAll("form.people-unnamed");
+    expect(forms()).toHaveLength(6);
+    expect(screen.getByRole("button", { name: "Show 10 more" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show all 22" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show fewer" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
+    expect(forms()).toHaveLength(16);
+    expect(screen.getByRole("button", { name: "Show 6 more" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show all 22" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all 22" }));
+    expect(forms()).toHaveLength(22);
+    expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show all 22" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(forms()).toHaveLength(6);
+  });
+
   it("shows more of each unnamed group, so a group of two people shows it before naming (T50)", () => {
     mockEngine({ "GET /api/people/merge-suggestions": [] });
     const mixed: UnlabeledClusterItem = { cluster_id: "cluster_6", photo_count: 50, face_count: 50, medoid_face_id: 600, anchor_face_ids: [600, 601, 602, 603] };
