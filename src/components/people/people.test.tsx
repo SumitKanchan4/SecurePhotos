@@ -150,6 +150,49 @@ describe("PeopleOverview", () => {
     await waitFor(() => expect(screen.queryByText("Same person?")).not.toBeInTheDocument());
   });
 
+  it("checks faces on the right-hand side of 'Same person?' and refreshes without auto-merging", async () => {
+    let suggestionCalls = 0;
+    const calls = mockEngine({
+      "GET /api/people/merge-suggestions": () => {
+        suggestionCalls += 1;
+        return [
+          suggestionCalls === 1
+            ? SUGGESTION
+            : { ...SUGGESTION, cluster_photo_count: 35 },
+        ];
+      },
+      "GET /api/people/clusters/cluster_4/check": {
+        cluster_id: "cluster_4",
+        main_face_id: 400,
+        like: [400, 401, 402],
+        different: [403, 404],
+      },
+      "POST /api/people/clusters/cluster_4/check": {
+        cluster_id: "cluster_4",
+        photo_count: 35,
+        apart_cluster_ids: ["cluster_403"],
+        apart_photo_count: 2,
+      },
+    });
+    const flagged: UnlabeledClusterItem[] = [
+      { ...CLUSTERS[0], may_be_two: true },
+      CLUSTERS[1],
+    ];
+    const { onRefresh } = renderOverview({ clusters: flagged });
+    const card = await screen.findByRole("region", { name: "Same person?" });
+    fireEvent.click(within(card).getByRole("button", { name: "May be two people: check the faces" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Who is in this group?" });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Take out 2 photos" }));
+    });
+    expect(calls.some((c) => c.init?.method === "POST" && c.url.endsWith("/api/people/clusters/cluster_4/check"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("merge-cluster"))).toBe(false);
+    expect(onRefresh).toHaveBeenCalled();
+    await waitFor(() => expect(within(card).getByText("35 photos")).toBeInTheDocument());
+    expect(within(card).getByRole("button", { name: "Yes, same person" })).toBeInTheDocument();
+  });
+
   it("names a group once, says when it adds to someone, and never changes their relationship", async () => {
     const calls = mockEngine({ "GET /api/people/merge-suggestions": [], "POST /api/people/tag-cluster": { photos_tagged: 470 } });
     const { onRefresh } = renderOverview();
