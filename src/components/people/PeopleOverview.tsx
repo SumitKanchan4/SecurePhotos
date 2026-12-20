@@ -24,7 +24,13 @@ import { RELATIONSHIPS } from "./peopleFormat";
 const WHO_IS_THIS_PREVIEW = 6;
 
 /** One side of "Same person?": a big face and up to three more from other photos. */
-const SuggestionSide: React.FC<{ title: string; count: number; faces: (number | null)[]; name?: string }> = ({ title, count, faces, name }) => {
+const SuggestionSide: React.FC<{
+  title: string;
+  count: number;
+  faces: (number | null)[];
+  name?: string;
+  action?: React.ReactNode;
+}> = ({ title, count, faces, name, action }) => {
   const [first, ...rest] = faces;
   return (
     <figure className="people-compare-side">
@@ -41,6 +47,7 @@ const SuggestionSide: React.FC<{ title: string; count: number; faces: (number | 
       <figcaption>
         <strong>{title}</strong>
         <span>{photoCountLabel(count)}</span>
+        {action}
       </figcaption>
     </figure>
   );
@@ -241,8 +248,22 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
     setRelations(moveKey);
     showToast(groupCheckDone(result), "success");
     await onRefresh();
+    await loadSuggestions();
   };
-  const checking = clusters.find((c) => c.cluster_id === checkingCluster) ?? null;
+  const checking: UnlabeledClusterItem | null = checkingCluster
+    ? clusters.find((c) => c.cluster_id === checkingCluster) ??
+      (suggestion && suggestion.cluster_id === checkingCluster
+        ? {
+            cluster_id: suggestion.cluster_id,
+            photo_count: suggestion.cluster_photo_count,
+            face_count: suggestion.cluster_photo_count,
+            medoid_face_id: suggestion.cluster_face_id ?? undefined,
+            anchor_face_ids: suggestion.cluster_face_ids ?? [],
+          }
+        : null)
+    : null;
+  const suggestionCluster = suggestion ? clusters.find((c) => c.cluster_id === suggestion.cluster_id) : undefined;
+  const suggestionMayBeTwo = Boolean(suggestionCluster?.may_be_two);
 
   const nothingYet = !isLoading && people.length === 0 && clusters.length === 0;
   const searching = searchQuery.trim().length > 0;
@@ -359,6 +380,25 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                   title="Not named yet"
                   count={suggestion.cluster_photo_count}
                   faces={suggestion.cluster_face_ids?.length ? suggestion.cluster_face_ids : [suggestion.cluster_face_id]}
+                  action={
+                    suggestion.cluster_photo_count > 1 ? (
+                      <button
+                        type="button"
+                        className={suggestionMayBeTwo ? "people-check-faces is-warning" : "people-check-faces"}
+                        aria-label={suggestionMayBeTwo ? "May be two people: check the faces" : "Check faces"}
+                        title={
+                          suggestionMayBeTwo
+                            ? "Some faces don't look like this person. Check them before merging."
+                            : "See every face of this group"
+                        }
+                        disabled={answering}
+                        onClick={() => setCheckingCluster(suggestion.cluster_id)}
+                      >
+                        {suggestionMayBeTwo && <AlertTriangle size={12} aria-hidden="true" />}
+                        {suggestionMayBeTwo ? "May be two people" : "Check faces"}
+                      </button>
+                    ) : undefined
+                  }
                 />
               </div>
               <div className="people-suggestion-actions">
@@ -521,20 +561,20 @@ export const PeopleOverview: React.FC<PeopleOverviewProps> = ({
                   );
                 })}
               </div>
-              {checking && (
-                <GroupCheckDialog
-                  cluster={checking}
-                  onClose={() => setCheckingCluster(null)}
-                  onSaved={(result) => groupChecked(checking, result)}
-                  onInspectFace={onInspectFace}
-                />
-              )}
               {clusters.length > WHO_IS_THIS_PREVIEW && (
                 <button type="button" className="people-secondary-btn people-show-all" onClick={() => setShowAllUnnamed((v) => !v)}>
                   {showAllUnnamed ? "Show fewer" : `Show all ${clusters.length.toLocaleString()}`}
                 </button>
               )}
             </section>
+          )}
+          {checking && (
+            <GroupCheckDialog
+              cluster={checking}
+              onClose={() => setCheckingCluster(null)}
+              onSaved={(result) => groupChecked(checking, result)}
+              onInspectFace={onInspectFace}
+            />
           )}
         </>
       )}
